@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import {
   CONVERSATION_PAGE_LIMIT,
   getAvailablePages,
-  getPageDetailsWithStaff,
   listHarnessSecrets,
   readConversations,
   readLinkOrg,
@@ -24,7 +23,6 @@ import type {
   IOrgInfo,
   IPageSetting,
   IPageSummary,
-  IStaffRecord,
   ITargetDestination,
   ITestSendResult,
   IToolConfig,
@@ -210,11 +208,6 @@ const DEMO_CONVERSATIONS_BY_PAGE: Record<string, IConversationRecord[]> = {
   ],
 }
 
-const DEMO_STAFF_LIST: IStaffRecord[] = [
-  { user_id: 'staff_user_001', name: 'Nguyễn Hải Phong', role: 'ADMIN', is_active: true },
-  { user_id: 'staff_user_002', name: 'Lễ tân Cuốn Sen', role: 'STAFF', is_active: true },
-]
-
 /** Composable chính cho màn `/send-org-message` */
 export function useSendOrgMessage() {
   const { session_state, frame_state } = useSession()
@@ -223,7 +216,6 @@ export function useSendOrgMessage() {
   // Trạng thái tải dữ liệu
   const is_initializing = ref(true)
   const is_loading_conversations = ref(false)
-  const is_loading_staff = ref(false)
   const is_loading_page_token = ref(false)
   const is_saving = ref(false)
   const is_syncing_token = ref(false)
@@ -238,7 +230,6 @@ export function useSendOrgMessage() {
   const org_records = ref<IOrgInfo[]>([])
   const page_records = ref<IPageSummary[]>([])
   const conversation_records = ref<IConversationRecord[]>([])
-  const staff_records = ref<IStaffRecord[]>([])
 
   // Lựa chọn trên form
   const selected_org_id = ref(ALL_ORGS_FILTER)
@@ -252,7 +243,6 @@ export function useSendOrgMessage() {
   const conversation_search_keyword = ref('')
   const selected_targets = ref<ITargetDestination[]>([])
   const multi_target_mode = ref<MultiTargetDeliveryMode>('broadcast')
-  const selected_staff_id = ref('')
 
   // Nhập thủ công client_id dự phòng
   const manual_client_id = ref('')
@@ -364,14 +354,6 @@ export function useSendOrgMessage() {
     return GROUP_FLAGS.size > 1
   })
 
-  /** Kiểm tra nhân viên đã cấu hình trước đó có bị xoá khỏi trang không */
-  const IS_SELECTED_STAFF_MISSING = computed(() => {
-    if (!selected_staff_id.value || is_loading_staff.value) return false
-    return !staff_records.value.some(
-      staff_entry => staff_entry.user_id === selected_staff_id.value,
-    )
-  })
-
   /** Cờ xác định công cụ đã cấu hình đầy đủ hay chưa */
   const CONFIG_STATUS = computed<
     'ready' | 'missing_secret' | 'incomplete' | 'tool_not_found'
@@ -422,7 +404,6 @@ export function useSendOrgMessage() {
         text: MESSAGE_PLACEHOLDER,
       },
     }
-    if (selected_staff_id.value) BODY_PAYLOAD.staff_id = selected_staff_id.value
 
     const EXISTING_MESSAGE_PROP = (
       BASE_TOOL.params?.properties as Record<string, unknown> | undefined
@@ -582,14 +563,11 @@ export function useSendOrgMessage() {
       typeof BODY.client_id === 'string' ? BODY.client_id : ''
     const SAVED_IS_GROUP =
       typeof BODY.is_group === 'boolean' ? BODY.is_group : true
-    const SAVED_STAFF_ID =
-      typeof BODY.staff_id === 'string' ? BODY.staff_id : ''
 
     existing_secret_name.value = extractSecretNameFromHeader(
       tool_config.request?.headers?.Authorization,
     )
     selected_page_id.value = SAVED_PAGE_ID
-    selected_staff_id.value = SAVED_STAFF_ID
 
     // Khôi phục chế độ nhiều nhóm (enum) hoặc 1 nhóm cố định
     if (SAVED_CLIENT_ID === MULTI_TARGET_PLACEHOLDER) {
@@ -727,56 +705,27 @@ export function useSendOrgMessage() {
     }
   }
 
-  /** Tải `update_token` và `staff_list` của trang đích đang chọn */
-  async function loadPageTokenAndStaff(): Promise<void> {
+  /** Tải `update_token` của trang đích đang chọn */
+  async function loadPageToken(): Promise<void> {
     const PAGE_ID = selected_page_id.value
     if (!PAGE_ID) {
       selected_page_update_token.value = ''
-      staff_records.value = []
       return
     }
 
     is_loading_page_token.value = true
-    is_loading_staff.value = true
     try {
       if (session_state.value.is_demo_mode) {
         selected_page_update_token.value = `demo_update_token_${PAGE_ID}`
-        staff_records.value = DEMO_STAFF_LIST
         return
       }
 
-      const TARGET_ORG_ID = SELECTED_PAGE.value?.org_id || ''
-      const [PAGE_SETTING_RESULT, PAGE_DETAIL_RESULT] = await Promise.allSettled(
-        [
-          readPageSetting(PAGE_ID, false),
-          TARGET_ORG_ID
-            ? getPageDetailsWithStaff(PAGE_ID, TARGET_ORG_ID)
-            : Promise.resolve({} as Record<string, { staff_list?: Record<string, IStaffRecord> }>),
-        ],
-      )
-
-      if (PAGE_SETTING_RESULT.status === 'fulfilled')
-        selected_page_update_token.value =
-          PAGE_SETTING_RESULT.value?.update_token || ''
-      else selected_page_update_token.value = ''
-
-      if (PAGE_DETAIL_RESULT.status === 'fulfilled') {
-        const STAFF_MAP =
-          PAGE_DETAIL_RESULT.value?.[PAGE_ID]?.staff_list || {}
-        staff_records.value = orderBy(
-          values(STAFF_MAP).filter(
-            staff_entry =>
-              Boolean(staff_entry?.user_id) && staff_entry.is_active !== false,
-          ),
-          ['name'],
-          ['asc'],
-        )
-      } else {
-        staff_records.value = []
-      }
+      const PAGE_SETTING_RESULT = await readPageSetting(PAGE_ID, false)
+      selected_page_update_token.value = PAGE_SETTING_RESULT?.update_token || ''
+    } catch (e) {
+      selected_page_update_token.value = ''
     } finally {
       is_loading_page_token.value = false
-      is_loading_staff.value = false
     }
   }
 
@@ -821,7 +770,7 @@ export function useSendOrgMessage() {
         }
         hydrateFormFromTool(matched_tool_config.value)
         await Promise.all([
-          loadPageTokenAndStaff(),
+          loadPageToken(),
           loadConversationsForSelectedPage(),
         ])
         return
@@ -880,7 +829,7 @@ export function useSendOrgMessage() {
         const SAVED_PAGE_ORG = map_page_org[selected_page_id.value]
         if (SAVED_PAGE_ORG) selected_org_id.value = SAVED_PAGE_ORG
         await Promise.all([
-          loadPageTokenAndStaff(),
+          loadPageToken(),
           loadConversationsForSelectedPage(),
         ])
       }
@@ -897,11 +846,10 @@ export function useSendOrgMessage() {
     if (next_page_id === selected_page_id.value) return
     selected_page_id.value = next_page_id
     selected_targets.value = []
-    selected_staff_id.value = ''
     manual_auth_token.value = ''
     last_test_result.value = null
     await Promise.all([
-      loadPageTokenAndStaff(),
+      loadPageToken(),
       loadConversationsForSelectedPage(),
     ])
   }
@@ -1205,7 +1153,6 @@ export function useSendOrgMessage() {
         target_page_id: selected_page_id.value,
         client_id: TARGET_ENTRY.client_id,
         is_group: TARGET_ENTRY.is_group,
-        staff_id: selected_staff_id.value || undefined,
         message_text: MESSAGE_CONTENT,
         auth_token: AUTH_TOKEN,
       })
@@ -1251,7 +1198,6 @@ export function useSendOrgMessage() {
     // Trạng thái tải
     is_initializing,
     is_loading_conversations,
-    is_loading_staff,
     is_loading_page_token,
     is_saving,
     is_syncing_token,
@@ -1262,7 +1208,6 @@ export function useSendOrgMessage() {
     org_records,
     page_records,
     conversation_records,
-    staff_records,
     harness_secrets,
     matched_workflow_name,
     matched_tool_config,
@@ -1276,7 +1221,6 @@ export function useSendOrgMessage() {
     conversation_search_keyword,
     selected_targets,
     multi_target_mode,
-    selected_staff_id,
     manual_client_id,
     manual_client_label,
     manual_client_is_group,
@@ -1297,7 +1241,6 @@ export function useSendOrgMessage() {
     IS_MULTI_TARGET_MODE,
     SHOW_ANTI_LOOP_WARNING,
     HAS_MIXED_ZALO_TARGET_TYPES,
-    IS_SELECTED_STAFF_MISSING,
     CONFIG_STATUS,
     GENERATED_TOOL_PATCH,
 

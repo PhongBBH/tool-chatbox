@@ -90,14 +90,6 @@ const VI_MESSAGES = {
   quick_rule_support: 'Khi khách khiếu nại / cần nhân viên xử lý',
   quick_rule_broadcast: 'Gửi đồng loạt cùng các nhóm khác khi chốt đơn',
 
-  step3_title: '3. Nhân viên đứng tên gửi (không bắt buộc)',
-  step3_desc:
-    'Để trống nếu muốn gửi mặc định dưới tên hệ thống/trang. Nếu chọn, tin nhắn sẽ ghi nhận nhân viên này là người gửi.',
-  staff_none: 'Mặc định (không gắn nhân viên cụ thể)',
-  staff_loading: 'Đang tải danh sách nhân viên...',
-  staff_removed_warning:
-    'Nhân viên đã cấu hình trước đây không còn trong danh sách trang. Hãy chọn nhân viên khác hoặc chuyển về Mặc định.',
-
   action_save: 'Lưu cấu hình',
   action_saving: 'Đang lưu...',
   action_sync_token: 'Đồng bộ lại token',
@@ -213,14 +205,6 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   quick_rule_booking: 'When customer confirms booking / order',
   quick_rule_support: 'When customer complains / needs human help',
   quick_rule_broadcast: 'Send alongside other groups on confirmed order',
-
-  step3_title: '3. Sender Staff (optional)',
-  step3_desc:
-    'Leave empty to send as page/system default. If chosen, messages are attributed to this staff member.',
-  staff_none: 'Default (no specific staff)',
-  staff_loading: 'Loading staff list...',
-  staff_removed_warning:
-    'Previously configured staff member is no longer in this page. Please choose another or switch to Default.',
 
   action_save: 'Save Configuration',
   action_saving: 'Saving...',

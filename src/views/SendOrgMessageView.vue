@@ -15,7 +15,6 @@ import {
   Search,
   Send,
   ShieldAlert,
-  UserCheck,
   Users,
   X,
 } from 'lucide-vue-next'
@@ -942,56 +941,6 @@ onMounted(() => {
             </div>
           </div>
         </template>
-      </section>
-
-      <!-- BƯỚC 3: NHÂN VIÊN ĐỨNG TÊN GỬI (KHÔNG BẮT BUỘC) -->
-      <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div class="mb-2.5 flex items-start gap-2">
-          <UserCheck class="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
-          <div>
-            <h2 class="text-sm font-semibold text-slate-900">
-              {{ t('step3_title') }}
-            </h2>
-            <p class="mt-0.5 text-xs text-slate-500">
-              {{ t('step3_desc') }}
-            </p>
-          </div>
-        </div>
-
-        <div
-          v-if="STORE.IS_SELECTED_STAFF_MISSING.value"
-          class="mb-2.5 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
-        >
-          <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-          <span>{{ t('staff_removed_warning') }}</span>
-        </div>
-
-        <div class="relative">
-          <select
-            v-model="STORE.selected_staff_id.value"
-            :disabled="!STORE.selected_page_id.value || STORE.is_loading_staff.value"
-            class="w-full appearance-none rounded-lg border border-slate-200 bg-white py-2 pl-3 pr-8 text-sm text-slate-800 transition focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-50 disabled:text-slate-400"
-          >
-            <option value="">
-              {{
-                STORE.is_loading_staff.value
-                  ? t('staff_loading')
-                  : t('staff_none')
-              }}
-            </option>
-            <option
-              v-for="staff_entry in STORE.staff_records.value"
-              :key="staff_entry.user_id"
-              :value="staff_entry.user_id"
-            >
-              {{ staff_entry.name || staff_entry.user_id }}
-              <template v-if="staff_entry.role"> ({{ staff_entry.role }})</template>
-            </option>
-          </select>
-          <ChevronDown
-            class="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-          />
-        </div>
       </section>
 
       <!-- THANH HÀNH ĐỘNG CHÍNH -->
