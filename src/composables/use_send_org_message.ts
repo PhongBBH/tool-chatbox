@@ -1,0 +1,1249 @@
+import { cloneDeep, isArray, orderBy, uniqBy, values } from 'lodash-es'
+import { computed, ref, watch } from 'vue'
+import {
+  CONVERSATION_PAGE_LIMIT,
+  getAvailablePages,
+  getPageDetailsWithStaff,
+  listHarnessSecrets,
+  readConversations,
+  readLinkOrg,
+  readOrganizations,
+  readPageSetting,
+  sendTestMessageViaPublicApi,
+  setHarnessSecret,
+  updateAgentWorkflowConfigs,
+  type ConversationDisplayStyle,
+} from '@/api/retion_api'
+import { RETION_HOSTS, TOOL_SEND_MESSAGE_ENDPOINT } from '@/app/hosts'
+import { useSession } from '@/app/session'
+import { showToast } from '@/composables/use_toast'
+import { useI18n } from '@/i18n/messages'
+import type {
+  IConversationRecord,
+  IHarnessSecretMeta,
+  IOrgInfo,
+  IPageSetting,
+  IPageSummary,
+  IStaffRecord,
+  ITargetDestination,
+  ITestSendResult,
+  IToolConfig,
+  IWorkflowConfig,
+} from '@/types/retion'
+
+/**
+ * Composable trung tâm quản lý trạng thái và toàn bộ luồng nghiệp vụ cho màn hình
+ * cấu hình công cụ "Gửi tin nhắn trong tổ chức" (/send-org-message).
+ *
+ * WHY gom toàn bộ state và logic đọc/ghi vào đây:
+ * - Tách bạch hoàn toàn giữa giao diện Vue và luồng gọi nhiều API RETION.
+ * - Hỗ trợ cả 1 đích nhận cố định lẫn nhiều đích trên cùng 1 trang (tự sinh enum + quy tắc AI).
+ * - Tự xử lý chế độ xem trước cục bộ (?demo=1) để kiểm thử UI trước khi nhúng vào iframe thật.
+ */
+
+const SECRET_PREFIX = 'ORG_MSG_TOKEN_'
+const SECRET_MAX_LENGTH = 64
+const MULTI_TARGET_PLACEHOLDER = '{{args.client_id}}'
+const MESSAGE_PLACEHOLDER = '{{args.message}}'
+const DEFAULT_MESSAGE_DESCRIPTION =
+  'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin khách đã chốt. Không bịa thêm thông tin.'
+const ALL_ORGS_FILTER = '__ALL__'
+const PLATFORM_ZALO_PERSONAL = 'ZALO_PERSONAL'
+const DEMO_NETWORK_DELAY_MS = 350
+
+/** Nguồn gốc token sẽ dùng để đồng bộ vào Agent Secret Store */
+export type TokenSourceKind = 'page_token' | 'org_secret' | 'existing_secret' | 'manual' | 'missing'
+
+/** Tạo tên khoá bí mật hợp lệ theo luật RETION (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`) */
+function buildSecretNameForPage(target_page_id: string): string {
+  const CLEAN_SUFFIX = target_page_id
+    .replace(/[^A-Za-z0-9_]/g, '_')
+    .replace(/^_+/, '')
+  const RAW_NAME = `${SECRET_PREFIX}${CLEAN_SUFFIX || 'DEFAULT'}`
+  return RAW_NAME.slice(0, SECRET_MAX_LENGTH)
+}
+
+/** Tách tên khoá bí mật từ chuỗi `{{secret.TEN_KHOA}}` trong header Authorization */
+function extractSecretNameFromHeader(auth_header: unknown): string {
+  if (typeof auth_header !== 'string') return ''
+  const MATCH = auth_header.trim().match(/^\{\{secret\.([A-Za-z_][A-Za-z0-9_]*)\}\}$/)
+  return MATCH?.[1] || ''
+}
+
+/** Phân tích danh sách đích từ mô tả enum đã lưu trước đó để khôi phục nhãn + quy tắc */
+function parseMultiTargetDescriptions(
+  raw_description: string,
+): Record<string, { label: string; purpose: string }> {
+  const PARSED_MAP: Record<string, { label: string; purpose: string }> = {}
+  const LINES = raw_description.split(/\r?\n/)
+  for (const LINE of LINES) {
+    // Khớp khuôn `- [5030376173276568940] Nhóm Bếp: Khi khách chốt đơn`
+    const MATCH = LINE.trim().match(/^-\s*\[([^\]]+)\]\s*([^:\n]*?)(?::\s*(.*))?$/)
+    if (!MATCH) continue
+    const TARGET_ID = MATCH[1].trim()
+    const TARGET_LABEL = (MATCH[2] || '').trim()
+    const TARGET_PURPOSE = (MATCH[3] || '').trim()
+    PARSED_MAP[TARGET_ID] = {
+      label: TARGET_LABEL || TARGET_ID,
+      purpose: TARGET_PURPOSE,
+    }
+  }
+  return PARSED_MAP
+}
+
+/** Chuẩn hoá bỏ dấu tiếng Việt để tìm kiếm trang / hội thoại thân thiện */
+function normalizeVietnameseSearch(raw_text: string): string {
+  return raw_text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim()
+}
+
+/** Dữ liệu mẫu dùng riêng khi mở `?demo=1` để kiểm thử giao diện cục bộ */
+const DEMO_ORGS: IOrgInfo[] = [
+  {
+    org_id: '19850b834e364eed5e1ac9627abcdafb',
+    org_info: { org_name: 'Support 2 (Demo)' },
+    current_ms: { ms_role: 'ADMIN' },
+  },
+  {
+    org_id: 'demo_org_cuon_sen',
+    org_info: { org_name: 'Nhà hàng Cuốn Sen (Demo)' },
+    current_ms: { ms_role: 'ADMIN' },
+  },
+]
+
+const DEMO_PAGES: IPageSummary[] = [
+  {
+    fb_page_id: '688349558416282414',
+    name: 'Đại Nam (Zalo Cá nhân)',
+    type: 'ZALO_PERSONAL',
+    org_id: '19850b834e364eed5e1ac9627abcdafb',
+  },
+  {
+    fb_page_id: '900112233445566778',
+    name: 'Cuốn Sen - Zalo Quản lý',
+    type: 'ZALO_PERSONAL',
+    org_id: 'demo_org_cuon_sen',
+  },
+  {
+    fb_page_id: '102938475610293847',
+    name: 'Fanpage Cuốn Sen Official',
+    type: 'FB_MESS',
+    org_id: 'demo_org_cuon_sen',
+  },
+]
+
+const DEMO_CONVERSATIONS_BY_PAGE: Record<string, IConversationRecord[]> = {
+  '688349558416282414': [
+    {
+      fb_page_id: '688349558416282414',
+      fb_client_id: '5030376173276568940',
+      client_name: 'Nhóm Bếp & Đặt Bàn Đại Nam',
+      is_group: true,
+      platform_type: 'ZALO_PERSONAL',
+      last_message: 'Bàn 4 khách 19h đã xác nhận',
+      last_message_time: Date.now() - 120_000,
+    },
+    {
+      fb_page_id: '688349558416282414',
+      fb_client_id: '6041289112233445566',
+      client_name: 'Nhóm CSKH & Xử Lý Khiếu Nại',
+      is_group: true,
+      platform_type: 'ZALO_PERSONAL',
+      last_message: 'Khách hỏi đổi khung giờ tối thứ 7',
+      last_message_time: Date.now() - 480_000,
+    },
+    {
+      fb_page_id: '688349558416282414',
+      fb_client_id: '7052398001122334455',
+      client_name: 'Nhóm Quản Lý Ca Tối',
+      is_group: true,
+      platform_type: 'ZALO_PERSONAL',
+      last_message: 'Báo cáo doanh thu ca trưa',
+      last_message_time: Date.now() - 1_500_000,
+    },
+    {
+      fb_page_id: '688349558416282414',
+      fb_client_id: '881234567890123456',
+      client_name: 'Anh Minh (Quản lý trực)',
+      is_group: false,
+      platform_type: 'ZALO_PERSONAL',
+      last_message: 'Ok em gửi qua đây nhé',
+      last_message_time: Date.now() - 3_600_000,
+    },
+  ],
+  '900112233445566778': [
+    {
+      fb_page_id: '900112233445566778',
+      fb_client_id: '991002003004005006',
+      client_name: 'Cuốn Sen - Nhóm Bếp Cơ Sở Q1',
+      is_group: true,
+      platform_type: 'ZALO_PERSONAL',
+      last_message: 'Ra thêm 2 mẹt cuốn đặc biệt',
+      last_message_time: Date.now() - 60_000,
+    },
+    {
+      fb_page_id: '900112233445566778',
+      fb_client_id: '991002003004005007',
+      client_name: 'Cuốn Sen - Nhóm Bếp Cơ Sở Q3',
+      is_group: true,
+      platform_type: 'ZALO_PERSONAL',
+      last_message: 'Bàn VIP 2 đã đặt cọc',
+      last_message_time: Date.now() - 240_000,
+    },
+  ],
+}
+
+const DEMO_STAFF_LIST: IStaffRecord[] = [
+  { user_id: 'staff_user_001', name: 'Nguyễn Hải Phong', role: 'ADMIN', is_active: true },
+  { user_id: 'staff_user_002', name: 'Lễ tân Cuốn Sen', role: 'STAFF', is_active: true },
+]
+
+/** Composable chính cho màn `/send-org-message` */
+export function useSendOrgMessage() {
+  const { session_state, frame_state } = useSession()
+  const { t } = useI18n()
+
+  // Trạng thái tải dữ liệu
+  const is_initializing = ref(true)
+  const is_loading_conversations = ref(false)
+  const is_loading_staff = ref(false)
+  const is_loading_page_token = ref(false)
+  const is_saving = ref(false)
+  const is_syncing_token = ref(false)
+  const is_testing_send = ref(false)
+  const init_error_message = ref('')
+
+  // Dữ liệu gốc từ RETION
+  const agent_setting = ref<IPageSetting | null>(null)
+  const matched_workflow_name = ref('')
+  const matched_tool_config = ref<IToolConfig | null>(null)
+  const harness_secrets = ref<IHarnessSecretMeta[]>([])
+  const org_records = ref<IOrgInfo[]>([])
+  const page_records = ref<IPageSummary[]>([])
+  const conversation_records = ref<IConversationRecord[]>([])
+  const staff_records = ref<IStaffRecord[]>([])
+
+  // Lựa chọn trên form
+  const selected_org_id = ref(ALL_ORGS_FILTER)
+  const page_search_keyword = ref('')
+  const selected_page_id = ref('')
+  const selected_page_update_token = ref('')
+  const manual_auth_token = ref('')
+  const existing_secret_name = ref('')
+
+  const conversation_filter_style = ref<ConversationDisplayStyle>('GROUP')
+  const conversation_search_keyword = ref('')
+  const selected_targets = ref<ITargetDestination[]>([])
+  const selected_staff_id = ref('')
+
+  // Nhập thủ công client_id dự phòng
+  const manual_client_id = ref('')
+  const manual_client_label = ref('')
+  const manual_client_is_group = ref(true)
+
+  // Khối gửi tin thử nghiệm
+  const is_test_panel_open = ref(false)
+  const test_target_client_id = ref('')
+  const test_message_text = ref(t('test_default_message'))
+  const last_test_result = ref<ITestSendResult | null>(null)
+
+  /** Trang đích đang được chọn */
+  const SELECTED_PAGE = computed(() =>
+    page_records.value.find(
+      page_entry => page_entry.fb_page_id === selected_page_id.value,
+    ),
+  )
+
+  /** Tổ chức sở hữu trang đích đang chọn */
+  const SELECTED_PAGE_ORG = computed(() => {
+    const TARGET_ORG_ID = SELECTED_PAGE.value?.org_id
+    if (!TARGET_ORG_ID) return undefined
+    return org_records.value.find(org_entry => org_entry.org_id === TARGET_ORG_ID)
+  })
+
+  /** Danh sách trang sau khi lọc theo tổ chức và ô tìm kiếm */
+  const FILTERED_PAGES = computed(() => {
+    const NORM_KEYWORD = normalizeVietnameseSearch(page_search_keyword.value)
+    return page_records.value.filter(page_entry => {
+      if (
+        selected_org_id.value !== ALL_ORGS_FILTER &&
+        page_entry.org_id !== selected_org_id.value
+      )
+        return false
+      if (!NORM_KEYWORD) return true
+      const HAYSTACK = normalizeVietnameseSearch(
+        `${page_entry.name || ''} ${page_entry.alias || ''} ${page_entry.fb_page_id} ${page_entry.type || ''}`,
+      )
+      return HAYSTACK.includes(NORM_KEYWORD)
+    })
+  })
+
+  /** Tên khoá bí mật mục tiêu trong Agent Secret Store */
+  const TARGET_SECRET_NAME = computed(() => {
+    if (!selected_page_id.value) return existing_secret_name.value || ''
+    // Nếu không có token mới để ghi đè và khoá cũ đã tồn tại trong agent thì giữ nguyên khoá cũ
+    const HAS_FRESH_TOKEN = Boolean(
+      manual_auth_token.value.trim() ||
+        selected_page_update_token.value ||
+        SELECTED_PAGE_ORG.value?.org_private?.org_secret_key,
+    )
+    if (!HAS_FRESH_TOKEN && existing_secret_name.value)
+      return existing_secret_name.value
+    return buildSecretNameForPage(selected_page_id.value)
+  })
+
+  /** Kiểm tra khoá bí mật mục tiêu đã tồn tại và cho phép host gửi tin chưa */
+  const IS_SECRET_PRESENT_IN_AGENT = computed(() => {
+    const CHECK_NAMES = [TARGET_SECRET_NAME.value, existing_secret_name.value].filter(
+      Boolean,
+    )
+    if (!CHECK_NAMES.length) return false
+    return harness_secrets.value.some(
+      secret_entry =>
+        CHECK_NAMES.includes(secret_entry.name) &&
+        secret_entry.hosts.some(
+          allowed_host =>
+            allowed_host === RETION_HOSTS.PUBLIC_SEND_HOSTNAME ||
+            RETION_HOSTS.PUBLIC_SEND_HOSTNAME.endsWith(`.${allowed_host}`),
+        ),
+    )
+  })
+
+  /** Xác định nguồn token hiện khả dụng để gửi và đồng bộ */
+  const RESOLVED_TOKEN_SOURCE = computed<{
+    kind: TokenSourceKind
+    token_value: string
+  }>(() => {
+    const TRIMMED_MANUAL = manual_auth_token.value.trim()
+    if (TRIMMED_MANUAL) return { kind: 'manual', token_value: TRIMMED_MANUAL }
+    if (selected_page_update_token.value)
+      return { kind: 'page_token', token_value: selected_page_update_token.value }
+    const ORG_KEY = SELECTED_PAGE_ORG.value?.org_private?.org_secret_key
+    if (ORG_KEY) return { kind: 'org_secret', token_value: ORG_KEY }
+    if (IS_SECRET_PRESENT_IN_AGENT.value)
+      return { kind: 'existing_secret', token_value: '' }
+    return { kind: 'missing', token_value: '' }
+  })
+
+  /** Cờ xác định có phải chế độ chọn nhiều nhóm hay không */
+  const IS_MULTI_TARGET_MODE = computed(() => selected_targets.value.length > 1)
+
+  /** Cờ cảnh báo vòng lặp khi trang đích trùng với trang đang chạy trợ lý ảo */
+  const SHOW_ANTI_LOOP_WARNING = computed(
+    () =>
+      Boolean(session_state.value.page_id) &&
+      Boolean(selected_page_id.value) &&
+      selected_page_id.value === session_state.value.page_id,
+  )
+
+  /** Kiểm tra có đang trộn lẫn Nhóm và Chat 1-1 trên Zalo cá nhân không */
+  const HAS_MIXED_ZALO_TARGET_TYPES = computed(() => {
+    if (selected_targets.value.length < 2) return false
+    if (SELECTED_PAGE.value?.type !== PLATFORM_ZALO_PERSONAL) return false
+    const GROUP_FLAGS = new Set(
+      selected_targets.value.map(target_entry => target_entry.is_group),
+    )
+    return GROUP_FLAGS.size > 1
+  })
+
+  /** Kiểm tra nhân viên đã cấu hình trước đó có bị xoá khỏi trang không */
+  const IS_SELECTED_STAFF_MISSING = computed(() => {
+    if (!selected_staff_id.value || is_loading_staff.value) return false
+    return !staff_records.value.some(
+      staff_entry => staff_entry.user_id === selected_staff_id.value,
+    )
+  })
+
+  /** Cờ xác định công cụ đã cấu hình đầy đủ hay chưa */
+  const CONFIG_STATUS = computed<
+    'ready' | 'missing_secret' | 'incomplete' | 'tool_not_found'
+  >(() => {
+    if (!session_state.value.is_demo_mode && !matched_tool_config.value)
+      return 'tool_not_found'
+    if (!selected_page_id.value || !selected_targets.value.length)
+      return 'incomplete'
+    if (
+      !IS_SECRET_PRESENT_IN_AGENT.value &&
+      RESOLVED_TOKEN_SOURCE.value.kind === 'missing'
+    )
+      return 'missing_secret'
+    return 'ready'
+  })
+
+  /** Dựng bản xem trước / bản ghi của `IToolConfig` dựa trên lựa chọn hiện tại trên form */
+  const GENERATED_TOOL_PATCH = computed<IToolConfig>(() => {
+    const BASE_TOOL: IToolConfig = matched_tool_config.value
+      ? cloneDeep(matched_tool_config.value)
+      : {
+          name: frame_state.value.tool_name || 'send_org_msg',
+          is_active: true,
+          kind: 'write',
+          title: 'Gửi tin nhắn trong tổ chức',
+          summary:
+            'Gửi tin nhắn thông báo vào nhóm chat hoặc hội thoại nội bộ đã cấu hình.',
+          icon: 'clipboard-document-list',
+          description:
+            'Gửi một tin nhắn thông báo vào hội thoại hoặc nhóm chat nội bộ đã được cấu hình sẵn. Chỉ gọi khi khách đã xác nhận chốt đơn/đặt lịch đầy đủ thông tin.',
+        }
+
+    const EXISTING_HEADERS = { ...(BASE_TOOL.request?.headers || {}) }
+    const SECRET_NAME =
+      TARGET_SECRET_NAME.value || buildSecretNameForPage(selected_page_id.value)
+
+    const RESOLVED_IS_GROUP = selected_targets.value.length
+      ? selected_targets.value[0].is_group
+      : true
+
+    const BODY_PAYLOAD: Record<string, unknown> = {
+      page_id: selected_page_id.value,
+      client_id: IS_MULTI_TARGET_MODE.value
+        ? MULTI_TARGET_PLACEHOLDER
+        : selected_targets.value[0]?.client_id || '',
+      is_group: RESOLVED_IS_GROUP,
+      message: {
+        text: MESSAGE_PLACEHOLDER,
+      },
+    }
+    if (selected_staff_id.value) BODY_PAYLOAD.staff_id = selected_staff_id.value
+
+    const EXISTING_MESSAGE_PROP = (
+      BASE_TOOL.params?.properties as Record<string, unknown> | undefined
+    )?.message as Record<string, unknown> | undefined
+
+    const MESSAGE_SCHEMA = EXISTING_MESSAGE_PROP || {
+      type: 'string',
+      description: DEFAULT_MESSAGE_DESCRIPTION,
+    }
+
+    if (IS_MULTI_TARGET_MODE.value) {
+      const RULE_LINES = selected_targets.value.map(target_entry => {
+        const CLEAN_LABEL = target_entry.label || target_entry.client_id
+        const CLEAN_PURPOSE =
+          target_entry.purpose.trim() ||
+          'Gửi thông báo nội bộ phù hợp vào nhóm này'
+        return `- [${target_entry.client_id}] ${CLEAN_LABEL}: ${CLEAN_PURPOSE}`
+      })
+      const CLIENT_ID_DESCRIPTION = [
+        'ID nhóm/hội thoại nhận tin (BẮT BUỘC chọn đúng từ danh sách):',
+        ...RULE_LINES,
+      ].join('\n')
+
+      BASE_TOOL.params = {
+        type: 'object',
+        properties: {
+          client_id: {
+            type: 'string',
+            enum: selected_targets.value.map(
+              target_entry => target_entry.client_id,
+            ),
+            description: CLIENT_ID_DESCRIPTION,
+          },
+          message: MESSAGE_SCHEMA,
+        },
+        required: ['client_id', 'message'],
+      }
+      BASE_TOOL.require_args = {
+        names: ['client_id', 'message'],
+        error_code: 'MISSING_REQUIRED_ARGS',
+        hint: 'Cần chọn đúng client_id nhóm nhận từ danh sách và điền đầy đủ nội dung message.',
+      }
+    } else {
+      BASE_TOOL.params = {
+        type: 'object',
+        properties: {
+          message: MESSAGE_SCHEMA,
+        },
+        required: ['message'],
+      }
+      BASE_TOOL.require_args = {
+        names: ['message'],
+        error_code: 'MISSING_REQUIRED_ARGS',
+        hint: 'Cần truyền đầy đủ nội dung tin nhắn tóm tắt trước khi gửi vào nhóm nội bộ.',
+      }
+    }
+
+    BASE_TOOL.request = {
+      ...(BASE_TOOL.request || {}),
+      method: 'POST',
+      url: TOOL_SEND_MESSAGE_ENDPOINT,
+      headers: {
+        ...EXISTING_HEADERS,
+        'Content-Type': 'application/json',
+        Authorization: `{{secret.${SECRET_NAME}}}`,
+      },
+      body: BODY_PAYLOAD,
+    }
+
+    return BASE_TOOL
+  })
+
+  /** Tìm đúng workflow và tool đang mở trong `ai_agent_workflow_configs` */
+  function locateToolInWorkflows(
+    workflows: IWorkflowConfig[] | undefined,
+  ): { workflow_name: string; tool_config: IToolConfig } | null {
+    if (!isArray(workflows) || !workflows.length) return null
+
+    const WANTED_WORKFLOW = frame_state.value.workflow_name
+    const WANTED_TOOL = frame_state.value.tool_name
+
+    // Ưu tiên khớp chính xác cả workflow_name và tool_name
+    if (WANTED_WORKFLOW) {
+      const EXACT_WORKFLOW = workflows.find(
+        wf_entry => wf_entry.name === WANTED_WORKFLOW,
+      )
+      const EXACT_TOOL = EXACT_WORKFLOW?.tools?.find(
+        tool_entry => tool_entry.name === WANTED_TOOL,
+      )
+      if (EXACT_WORKFLOW && EXACT_TOOL)
+        return { workflow_name: EXACT_WORKFLOW.name, tool_config: EXACT_TOOL }
+    }
+
+    // Dự phòng tìm tool đầu tiên khớp tool_name
+    for (const WORKFLOW_ENTRY of workflows) {
+      const FOUND_TOOL = WORKFLOW_ENTRY.tools?.find(
+        tool_entry => tool_entry.name === WANTED_TOOL,
+      )
+      if (FOUND_TOOL)
+        return { workflow_name: WORKFLOW_ENTRY.name, tool_config: FOUND_TOOL }
+    }
+
+    return null
+  }
+
+  /** Đọc lại trạng thái đã lưu từ JSON tool hiện có lên form */
+  function hydrateFormFromTool(tool_config: IToolConfig): void {
+    const BODY = (tool_config.request?.body || {}) as Record<string, unknown>
+    const SAVED_PAGE_ID = typeof BODY.page_id === 'string' ? BODY.page_id : ''
+    const SAVED_CLIENT_ID =
+      typeof BODY.client_id === 'string' ? BODY.client_id : ''
+    const SAVED_IS_GROUP =
+      typeof BODY.is_group === 'boolean' ? BODY.is_group : true
+    const SAVED_STAFF_ID =
+      typeof BODY.staff_id === 'string' ? BODY.staff_id : ''
+
+    existing_secret_name.value = extractSecretNameFromHeader(
+      tool_config.request?.headers?.Authorization,
+    )
+    selected_page_id.value = SAVED_PAGE_ID
+    selected_staff_id.value = SAVED_STAFF_ID
+
+    // Khôi phục chế độ nhiều nhóm (enum) hoặc 1 nhóm cố định
+    if (SAVED_CLIENT_ID === MULTI_TARGET_PLACEHOLDER) {
+      const CLIENT_PROP = (
+        tool_config.params?.properties as Record<string, unknown> | undefined
+      )?.client_id as { enum?: unknown[]; description?: string } | undefined
+      const ENUM_IDS = isArray(CLIENT_PROP?.enum)
+        ? CLIENT_PROP.enum.filter(
+            (enum_val): enum_val is string =>
+              typeof enum_val === 'string' && Boolean(enum_val.trim()),
+          )
+        : []
+      const DESC_MAP = parseMultiTargetDescriptions(
+        CLIENT_PROP?.description || '',
+      )
+      selected_targets.value = ENUM_IDS.map(client_id => ({
+        client_id,
+        label: DESC_MAP[client_id]?.label || client_id,
+        is_group: SAVED_IS_GROUP,
+        purpose: DESC_MAP[client_id]?.purpose || '',
+      }))
+    } else if (SAVED_CLIENT_ID && !SAVED_CLIENT_ID.startsWith('{{')) {
+      selected_targets.value = [
+        {
+          client_id: SAVED_CLIENT_ID,
+          label: SAVED_CLIENT_ID,
+          is_group: SAVED_IS_GROUP,
+          purpose: '',
+        },
+      ]
+    } else {
+      selected_targets.value = []
+    }
+  }
+
+  /** Bổ sung tên thật và tin nhắn gần nhất cho các đích đã chọn sau khi tải danh sách hội thoại */
+  function enrichSelectedTargetsFromConversations(): void {
+    if (!selected_targets.value.length || !conversation_records.value.length)
+      return
+    const CONV_MAP = new Map(
+      conversation_records.value.map(conv_entry => [
+        conv_entry.fb_client_id,
+        conv_entry,
+      ]),
+    )
+    selected_targets.value = selected_targets.value.map(target_entry => {
+      const MATCH_CONV = CONV_MAP.get(target_entry.client_id)
+      if (!MATCH_CONV) return target_entry
+      const RESOLVED_NAME =
+        MATCH_CONV.client_name ||
+        MATCH_CONV.client_origin_name ||
+        target_entry.label
+      return {
+        ...target_entry,
+        label:
+          target_entry.label === target_entry.client_id
+            ? RESOLVED_NAME
+            : target_entry.label,
+        is_group: Boolean(MATCH_CONV.is_group),
+        last_message: MATCH_CONV.last_message,
+      }
+    })
+  }
+
+  /** Tải danh sách hội thoại / nhóm cho trang đang chọn */
+  async function loadConversationsForSelectedPage(): Promise<void> {
+    if (!selected_page_id.value) {
+      conversation_records.value = []
+      return
+    }
+
+    is_loading_conversations.value = true
+    try {
+      if (session_state.value.is_demo_mode) {
+        await new Promise(resolve =>
+          window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
+        )
+        const BASE_LIST =
+          DEMO_CONVERSATIONS_BY_PAGE[selected_page_id.value] || []
+        const NORM_SEARCH = normalizeVietnameseSearch(
+          conversation_search_keyword.value,
+        )
+        conversation_records.value = BASE_LIST.filter(conv_entry => {
+          if (
+            conversation_filter_style.value === 'GROUP' &&
+            !conv_entry.is_group
+          )
+            return false
+          if (
+            conversation_filter_style.value === 'INBOX' &&
+            conv_entry.is_group
+          )
+            return false
+          if (!NORM_SEARCH) return true
+          return normalizeVietnameseSearch(
+            `${conv_entry.client_name || ''} ${conv_entry.fb_client_id}`,
+          ).includes(NORM_SEARCH)
+        })
+        enrichSelectedTargetsFromConversations()
+        return
+      }
+
+      const RESULT = await readConversations({
+        target_page_id: selected_page_id.value,
+        display_style: conversation_filter_style.value,
+        search_keyword: conversation_search_keyword.value,
+        limit: CONVERSATION_PAGE_LIMIT,
+      })
+
+      const RAW_ROWS: IConversationRecord[] = isArray(RESULT?.result)
+        ? RESULT.result
+        : values(RESULT?.conversation || {})
+
+      conversation_records.value = orderBy(
+        uniqBy(RAW_ROWS, 'fb_client_id'),
+        ['last_message_time'],
+        ['desc'],
+      )
+      enrichSelectedTargetsFromConversations()
+    } catch (e) {
+      conversation_records.value = []
+      showToast(
+        e instanceof Error ? e.message : 'Không thể tải danh sách hội thoại',
+        'error',
+      )
+    } finally {
+      is_loading_conversations.value = false
+    }
+  }
+
+  /** Tải `update_token` và `staff_list` của trang đích đang chọn */
+  async function loadPageTokenAndStaff(): Promise<void> {
+    const PAGE_ID = selected_page_id.value
+    if (!PAGE_ID) {
+      selected_page_update_token.value = ''
+      staff_records.value = []
+      return
+    }
+
+    is_loading_page_token.value = true
+    is_loading_staff.value = true
+    try {
+      if (session_state.value.is_demo_mode) {
+        selected_page_update_token.value = `demo_update_token_${PAGE_ID}`
+        staff_records.value = DEMO_STAFF_LIST
+        return
+      }
+
+      const TARGET_ORG_ID = SELECTED_PAGE.value?.org_id || ''
+      const [PAGE_SETTING_RESULT, PAGE_DETAIL_RESULT] = await Promise.allSettled(
+        [
+          readPageSetting(PAGE_ID, false),
+          TARGET_ORG_ID
+            ? getPageDetailsWithStaff(PAGE_ID, TARGET_ORG_ID)
+            : Promise.resolve({} as Record<string, { staff_list?: Record<string, IStaffRecord> }>),
+        ],
+      )
+
+      if (PAGE_SETTING_RESULT.status === 'fulfilled')
+        selected_page_update_token.value =
+          PAGE_SETTING_RESULT.value?.update_token || ''
+      else selected_page_update_token.value = ''
+
+      if (PAGE_DETAIL_RESULT.status === 'fulfilled') {
+        const STAFF_MAP =
+          PAGE_DETAIL_RESULT.value?.[PAGE_ID]?.staff_list || {}
+        staff_records.value = orderBy(
+          values(STAFF_MAP).filter(
+            staff_entry =>
+              Boolean(staff_entry?.user_id) && staff_entry.is_active !== false,
+          ),
+          ['name'],
+          ['asc'],
+        )
+      } else {
+        staff_records.value = []
+      }
+    } finally {
+      is_loading_page_token.value = false
+      is_loading_staff.value = false
+    }
+  }
+
+  /** Tải toàn bộ dữ liệu ban đầu khi mở màn hình cấu hình */
+  async function initialize(): Promise<void> {
+    is_initializing.value = true
+    init_error_message.value = ''
+
+    try {
+      if (session_state.value.is_demo_mode) {
+        org_records.value = DEMO_ORGS
+        page_records.value = DEMO_PAGES
+        selected_org_id.value = DEMO_ORGS[0].org_id
+        harness_secrets.value = [
+          {
+            name: 'ORG_MSG_TOKEN_688349558416282414',
+            hosts: [RETION_HOSTS.PUBLIC_SEND_HOSTNAME],
+          },
+        ]
+        matched_workflow_name.value = frame_state.value.workflow_name
+        matched_tool_config.value = {
+          name: frame_state.value.tool_name,
+          is_active: true,
+          kind: 'write',
+          title: 'Gửi tin nhắn trong tổ chức',
+          description:
+            'Gửi thông báo đơn hàng hoặc đặt bàn vào nhóm chat nội bộ đã cấu hình.',
+          request: {
+            method: 'POST',
+            url: TOOL_SEND_MESSAGE_ENDPOINT,
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: '{{secret.ORG_MSG_TOKEN_688349558416282414}}',
+            },
+            body: {
+              page_id: '688349558416282414',
+              client_id: '5030376173276568940',
+              is_group: true,
+              message: { text: '{{args.message}}' },
+            },
+          },
+        }
+        hydrateFormFromTool(matched_tool_config.value)
+        await Promise.all([
+          loadPageTokenAndStaff(),
+          loadConversationsForSelectedPage(),
+        ])
+        return
+      }
+
+      const AGENT_ID = session_state.value.agent_id
+      const [AGENT_RES, PAGES_RES, ORGS_RES, SECRETS_RES] = await Promise.all([
+        readPageSetting(AGENT_ID, true),
+        getAvailablePages(),
+        readOrganizations(),
+        listHarnessSecrets(AGENT_ID).catch(() => [] as IHarnessSecretMeta[]),
+      ])
+
+      agent_setting.value = AGENT_RES
+      org_records.value = isArray(ORGS_RES) ? ORGS_RES : []
+      harness_secrets.value = isArray(SECRETS_RES) ? SECRETS_RES : []
+
+      const RAW_PAGES = values(PAGES_RES || {}).filter(page_entry =>
+        Boolean(page_entry?.fb_page_id),
+      )
+
+      // Gắn org_id cho từng trang để lọc chính xác theo tổ chức hiện tại
+      let map_page_org: Record<string, string> = {}
+      const ALL_PAGE_IDS = RAW_PAGES.map(page_entry => page_entry.fb_page_id)
+      if (ALL_PAGE_IDS.length) {
+        try {
+          const LINK_RES = await readLinkOrg(ALL_PAGE_IDS)
+          map_page_org = LINK_RES?.map_page_org || {}
+        } catch (e) {
+          map_page_org = {}
+        }
+      }
+
+      page_records.value = orderBy(
+        RAW_PAGES.map(page_entry => ({
+          ...page_entry,
+          org_id: map_page_org[page_entry.fb_page_id] || '',
+        })),
+        ['name'],
+        ['asc'],
+      )
+
+      // Mặc định lọc về tổ chức của trang đang gắn agent (nếu xác định được)
+      const CURRENT_SESSION_ORG = map_page_org[session_state.value.page_id]
+      if (CURRENT_SESSION_ORG) selected_org_id.value = CURRENT_SESSION_ORG
+
+      const LOCATED = locateToolInWorkflows(AGENT_RES?.ai_agent_workflow_configs)
+      if (LOCATED) {
+        matched_workflow_name.value = LOCATED.workflow_name
+        matched_tool_config.value = LOCATED.tool_config
+        hydrateFormFromTool(LOCATED.tool_config)
+      }
+
+      // Nếu tool đã gắn sẵn 1 trang thuộc org khác thì mở rộng org filter sang org đó
+      if (selected_page_id.value) {
+        const SAVED_PAGE_ORG = map_page_org[selected_page_id.value]
+        if (SAVED_PAGE_ORG) selected_org_id.value = SAVED_PAGE_ORG
+        await Promise.all([
+          loadPageTokenAndStaff(),
+          loadConversationsForSelectedPage(),
+        ])
+      }
+    } catch (e) {
+      init_error_message.value =
+        e instanceof Error ? e.message : 'Không thể tải cấu hình công cụ'
+    } finally {
+      is_initializing.value = false
+    }
+  }
+
+  /** Xử lý khi người dùng đổi sang Trang gửi tin khác */
+  async function selectTargetPage(next_page_id: string): Promise<void> {
+    if (next_page_id === selected_page_id.value) return
+    selected_page_id.value = next_page_id
+    selected_targets.value = []
+    selected_staff_id.value = ''
+    manual_auth_token.value = ''
+    last_test_result.value = null
+    await Promise.all([
+      loadPageTokenAndStaff(),
+      loadConversationsForSelectedPage(),
+    ])
+  }
+
+  /** Bật/tắt chọn một hội thoại hoặc nhóm chat trong danh sách đích nhận */
+  function toggleConversationTarget(conv_record: IConversationRecord): void {
+    const EXISTING_INDEX = selected_targets.value.findIndex(
+      target_entry => target_entry.client_id === conv_record.fb_client_id,
+    )
+    if (EXISTING_INDEX >= 0) {
+      selected_targets.value = selected_targets.value.filter(
+        target_entry => target_entry.client_id !== conv_record.fb_client_id,
+      )
+      return
+    }
+
+    const NEW_TARGET: ITargetDestination = {
+      client_id: conv_record.fb_client_id,
+      label:
+        conv_record.client_name ||
+        conv_record.client_origin_name ||
+        conv_record.fb_client_id,
+      is_group: Boolean(conv_record.is_group),
+      purpose: '',
+      last_message: conv_record.last_message,
+    }
+    selected_targets.value = [...selected_targets.value, NEW_TARGET]
+  }
+
+  /** Kiểm tra một hội thoại có đang nằm trong danh sách đã chọn hay không */
+  function isConversationSelected(client_id: string): boolean {
+    return selected_targets.value.some(
+      target_entry => target_entry.client_id === client_id,
+    )
+  }
+
+  /** Thêm thủ công 1 đích nhận bằng client_id (dự phòng khi hội thoại nằm sâu chưa tải tới) */
+  function addManualTarget(): void {
+    const CLEAN_ID = manual_client_id.value.trim()
+    if (!CLEAN_ID) return
+    if (isConversationSelected(CLEAN_ID)) {
+      manual_client_id.value = ''
+      return
+    }
+    selected_targets.value = [
+      ...selected_targets.value,
+      {
+        client_id: CLEAN_ID,
+        label: manual_client_label.value.trim() || CLEAN_ID,
+        is_group: manual_client_is_group.value,
+        purpose: '',
+      },
+    ]
+    manual_client_id.value = ''
+    manual_client_label.value = ''
+  }
+
+  /** Gỡ 1 đích nhận ra khỏi danh sách đã chọn */
+  function removeSelectedTarget(client_id: string): void {
+    selected_targets.value = selected_targets.value.filter(
+      target_entry => target_entry.client_id !== client_id,
+    )
+  }
+
+  /** Cập nhật mô tả quy tắc gửi tin cho 1 đích nhận */
+  function updateTargetPurpose(client_id: string, next_purpose: string): void {
+    selected_targets.value = selected_targets.value.map(target_entry =>
+      target_entry.client_id === client_id
+        ? { ...target_entry, purpose: next_purpose }
+        : target_entry,
+    )
+  }
+
+  /** Đồng bộ riêng khoá bí mật của trang đang chọn lên Agent Secret Store */
+  async function syncSecretOnly(): Promise<boolean> {
+    if (!selected_page_id.value) return false
+    const TOKEN_VALUE = RESOLVED_TOKEN_SOURCE.value.token_value
+    if (!TOKEN_VALUE) {
+      showToast(t('toast_need_token'), 'warning')
+      return false
+    }
+
+    const SECRET_NAME = buildSecretNameForPage(selected_page_id.value)
+    is_syncing_token.value = true
+    try {
+      if (session_state.value.is_demo_mode) {
+        await new Promise(resolve =>
+          window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
+        )
+        harness_secrets.value = uniqBy(
+          [
+            {
+              name: SECRET_NAME,
+              hosts: [RETION_HOSTS.PUBLIC_SEND_HOSTNAME],
+              updated_at: Date.now(),
+            },
+            ...harness_secrets.value,
+          ],
+          'name',
+        )
+        existing_secret_name.value = SECRET_NAME
+        showToast(t('toast_sync_success'), 'success')
+        return true
+      }
+
+      const SAVED_META = await setHarnessSecret({
+        agent_id: session_state.value.agent_id,
+        secret_name: SECRET_NAME,
+        secret_value: TOKEN_VALUE,
+        allowed_hosts: [RETION_HOSTS.PUBLIC_SEND_HOSTNAME],
+      })
+      harness_secrets.value = uniqBy(
+        [SAVED_META, ...harness_secrets.value],
+        'name',
+      )
+      existing_secret_name.value = SECRET_NAME
+      manual_auth_token.value = ''
+      showToast(t('toast_sync_success'), 'success')
+      return true
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : 'Đồng bộ khoá bí mật thất bại',
+        'error',
+      )
+      return false
+    } finally {
+      is_syncing_token.value = false
+    }
+  }
+
+  /** Lưu toàn bộ cấu hình: đồng bộ khoá bí mật trước, sau đó merge và lưu `ai_agent_workflow_configs` */
+  async function saveConfiguration(): Promise<boolean> {
+    if (!selected_page_id.value || !selected_targets.value.length) {
+      showToast(t('toast_need_page_and_target'), 'warning')
+      return false
+    }
+
+    if (HAS_MIXED_ZALO_TARGET_TYPES.value) {
+      showToast(t('conv_mixed_type_warning'), 'warning')
+      return false
+    }
+
+    if (
+      IS_MULTI_TARGET_MODE.value &&
+      selected_targets.value.some(target_entry => !target_entry.purpose.trim())
+    ) {
+      showToast(t('toast_need_purpose'), 'warning')
+      return false
+    }
+
+    if (RESOLVED_TOKEN_SOURCE.value.kind === 'missing') {
+      showToast(t('toast_need_token'), 'warning')
+      return false
+    }
+
+    is_saving.value = true
+    try {
+      const TOKEN_TO_SYNC = RESOLVED_TOKEN_SOURCE.value.token_value
+      const TARGET_SECRET = TARGET_SECRET_NAME.value
+
+      if (session_state.value.is_demo_mode) {
+        await new Promise(resolve =>
+          window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
+        )
+        matched_tool_config.value = cloneDeep(GENERATED_TOOL_PATCH.value)
+        if (TOKEN_TO_SYNC) {
+          harness_secrets.value = uniqBy(
+            [
+              {
+                name: TARGET_SECRET,
+                hosts: [RETION_HOSTS.PUBLIC_SEND_HOSTNAME],
+              },
+              ...harness_secrets.value,
+            ],
+            'name',
+          )
+          existing_secret_name.value = TARGET_SECRET
+        }
+        showToast(t('toast_save_success'), 'success')
+        return true
+      }
+
+      const AGENT_ID = session_state.value.agent_id
+
+      // Bước 1: Đồng bộ khoá bí mật trước khi cập nhật tool JSON để không bao giờ trỏ vào secret chưa tồn tại
+      if (TOKEN_TO_SYNC) {
+        const SAVED_META = await setHarnessSecret({
+          agent_id: AGENT_ID,
+          secret_name: TARGET_SECRET,
+          secret_value: TOKEN_TO_SYNC,
+          allowed_hosts: [RETION_HOSTS.PUBLIC_SEND_HOSTNAME],
+        })
+        harness_secrets.value = uniqBy(
+          [SAVED_META, ...harness_secrets.value],
+          'name',
+        )
+        existing_secret_name.value = TARGET_SECRET
+        manual_auth_token.value = ''
+      }
+
+      // Bước 2: Đọc mới cấu hình agent ngay trước lúc ghi để tránh đè thay đổi của workflow/tool khác
+      const FRESH_AGENT = await readPageSetting(AGENT_ID, true)
+      const WORKFLOWS_CLONE = cloneDeep(
+        FRESH_AGENT?.ai_agent_workflow_configs || [],
+      )
+      const TARGET_WF_NAME =
+        matched_workflow_name.value || frame_state.value.workflow_name
+      const TARGET_TOOL_NAME =
+        matched_tool_config.value?.name || frame_state.value.tool_name
+
+      let is_replaced = false
+      for (const WORKFLOW_ENTRY of WORKFLOWS_CLONE) {
+        if (TARGET_WF_NAME && WORKFLOW_ENTRY.name !== TARGET_WF_NAME) continue
+        if (!isArray(WORKFLOW_ENTRY.tools)) continue
+        const TOOL_INDEX = WORKFLOW_ENTRY.tools.findIndex(
+          tool_entry => tool_entry.name === TARGET_TOOL_NAME,
+        )
+        if (TOOL_INDEX >= 0) {
+          WORKFLOW_ENTRY.tools[TOOL_INDEX] = cloneDeep(
+            GENERATED_TOOL_PATCH.value,
+          )
+          is_replaced = true
+          break
+        }
+      }
+
+      if (!is_replaced) {
+        showToast(t('status_tool_not_found'), 'error')
+        return false
+      }
+
+      const UPDATED_AGENT = await updateAgentWorkflowConfigs(
+        AGENT_ID,
+        WORKFLOWS_CLONE,
+      )
+      agent_setting.value = UPDATED_AGENT
+      matched_tool_config.value = cloneDeep(GENERATED_TOOL_PATCH.value)
+
+      showToast(
+        TOKEN_TO_SYNC
+          ? t('toast_save_success')
+          : t('toast_save_no_token_success'),
+        'success',
+      )
+      return true
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : 'Lưu cấu hình thất bại',
+        'error',
+      )
+      return false
+    } finally {
+      is_saving.value = false
+    }
+  }
+
+  /** Gửi tin nhắn thử nghiệm tới 1 trong các đích đang chọn qua đúng endpoint production `n7_public` */
+  async function executeTestSend(): Promise<void> {
+    const TARGET_ENTRY =
+      selected_targets.value.find(
+        target_item => target_item.client_id === test_target_client_id.value,
+      ) || selected_targets.value[0]
+
+    if (!selected_page_id.value || !TARGET_ENTRY) {
+      showToast(t('toast_need_page_and_target'), 'warning')
+      return
+    }
+
+    const MESSAGE_CONTENT = test_message_text.value.trim()
+    if (!MESSAGE_CONTENT) return
+
+    const AUTH_TOKEN = RESOLVED_TOKEN_SOURCE.value.token_value
+    if (!AUTH_TOKEN && !session_state.value.is_demo_mode) {
+      showToast(t('toast_need_token'), 'warning')
+      return
+    }
+
+    is_testing_send.value = true
+    last_test_result.value = null
+    try {
+      if (session_state.value.is_demo_mode) {
+        await new Promise(resolve =>
+          window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
+        )
+        last_test_result.value = {
+          is_ok: true,
+          http_status: 200,
+          recipient_id: TARGET_ENTRY.client_id,
+          message_id: `demo_msg_${Date.now()}`,
+          sent_at: new Date().toLocaleTimeString(),
+          raw_payload: {
+            recipient_id: TARGET_ENTRY.client_id,
+            message_id: `demo_msg_${Date.now()}`,
+          },
+        }
+        return
+      }
+
+      const SEND_RESPONSE = await sendTestMessageViaPublicApi({
+        target_page_id: selected_page_id.value,
+        client_id: TARGET_ENTRY.client_id,
+        is_group: TARGET_ENTRY.is_group,
+        staff_id: selected_staff_id.value || undefined,
+        message_text: MESSAGE_CONTENT,
+        auth_token: AUTH_TOKEN,
+      })
+
+      last_test_result.value = {
+        is_ok: true,
+        http_status: 200,
+        recipient_id: SEND_RESPONSE?.recipient_id || TARGET_ENTRY.client_id,
+        message_id: SEND_RESPONSE?.message_id,
+        sent_at: new Date().toLocaleTimeString(),
+        raw_payload: SEND_RESPONSE,
+      }
+    } catch (e) {
+      last_test_result.value = {
+        is_ok: false,
+        http_status: 403,
+        error_message:
+          e instanceof Error ? e.message : 'Gửi tin nhắn thử thất bại',
+        sent_at: new Date().toLocaleTimeString(),
+      }
+    } finally {
+      is_testing_send.value = false
+    }
+  }
+
+  // Tự giữ đích kiểm thử luôn khớp với danh sách đích đang chọn
+  watch(
+    selected_targets,
+    next_targets => {
+      if (!next_targets.length) {
+        test_target_client_id.value = ''
+        return
+      }
+      const STILL_EXISTS = next_targets.some(
+        target_entry => target_entry.client_id === test_target_client_id.value,
+      )
+      if (!STILL_EXISTS) test_target_client_id.value = next_targets[0].client_id
+    },
+    { immediate: true },
+  )
+
+  return {
+    // Trạng thái tải
+    is_initializing,
+    is_loading_conversations,
+    is_loading_staff,
+    is_loading_page_token,
+    is_saving,
+    is_syncing_token,
+    is_testing_send,
+    init_error_message,
+
+    // Dữ liệu danh mục
+    org_records,
+    page_records,
+    conversation_records,
+    staff_records,
+    harness_secrets,
+    matched_workflow_name,
+    matched_tool_config,
+
+    // State biểu mẫu
+    selected_org_id,
+    page_search_keyword,
+    selected_page_id,
+    manual_auth_token,
+    conversation_filter_style,
+    conversation_search_keyword,
+    selected_targets,
+    selected_staff_id,
+    manual_client_id,
+    manual_client_label,
+    manual_client_is_group,
+
+    // State gửi thử
+    is_test_panel_open,
+    test_target_client_id,
+    test_message_text,
+    last_test_result,
+
+    // Computed
+    ALL_ORGS_FILTER,
+    SELECTED_PAGE,
+    FILTERED_PAGES,
+    TARGET_SECRET_NAME,
+    IS_SECRET_PRESENT_IN_AGENT,
+    RESOLVED_TOKEN_SOURCE,
+    IS_MULTI_TARGET_MODE,
+    SHOW_ANTI_LOOP_WARNING,
+    HAS_MIXED_ZALO_TARGET_TYPES,
+    IS_SELECTED_STAFF_MISSING,
+    CONFIG_STATUS,
+    GENERATED_TOOL_PATCH,
+
+    // Hành động
+    initialize,
+    selectTargetPage,
+    loadConversationsForSelectedPage,
+    toggleConversationTarget,
+    isConversationSelected,
+    addManualTarget,
+    removeSelectedTarget,
+    updateTargetPurpose,
+    syncSecretOnly,
+    saveConfiguration,
+    executeTestSend,
+  }
+}
