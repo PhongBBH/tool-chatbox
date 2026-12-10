@@ -54,6 +54,18 @@ const DEMO_NETWORK_DELAY_MS = 350
 /** Nguồn gốc token sẽ dùng để đồng bộ vào Agent Secret Store */
 export type TokenSourceKind = 'page_token' | 'org_secret' | 'existing_secret' | 'manual' | 'missing'
 
+/** Chế độ gửi khi chọn từ 2 nhóm trở lên trên cùng 1 trang */
+export type MultiTargetDeliveryMode = 'broadcast' | 'selective'
+
+const BROADCAST_MARKER = '[CHẾ ĐỘ GỬI ĐỒNG LOẠT]'
+const SELECTIVE_MARKER = '[CHẾ ĐỘ CHỌN LỌC]'
+const DESCRIPTION_MULTI_BLOCK_REGEX = /\n?\[Chế độ nhiều nhóm:[^\n]*$/g
+
+/** Gỡ khối ghi chú chế độ nhiều nhóm cũ khỏi description trước khi ghép bản mới */
+function stripMultiModeDescriptionBlock(raw_description: string): string {
+  return raw_description.replace(DESCRIPTION_MULTI_BLOCK_REGEX, '').trim()
+}
+
 /** Tạo tên khoá bí mật hợp lệ theo luật RETION (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`) */
 function buildSecretNameForPage(target_page_id: string): string {
   const CLEAN_SUFFIX = target_page_id
@@ -239,6 +251,7 @@ export function useSendOrgMessage() {
   const conversation_filter_style = ref<ConversationDisplayStyle>('GROUP')
   const conversation_search_keyword = ref('')
   const selected_targets = ref<ITargetDestination[]>([])
+  const multi_target_mode = ref<MultiTargetDeliveryMode>('broadcast')
   const selected_staff_id = ref('')
 
   // Nhập thủ công client_id dự phòng
@@ -420,39 +433,85 @@ export function useSendOrgMessage() {
       description: DEFAULT_MESSAGE_DESCRIPTION,
     }
 
-    if (IS_MULTI_TARGET_MODE.value) {
-      const RULE_LINES = selected_targets.value.map(target_entry => {
-        const CLEAN_LABEL = target_entry.label || target_entry.client_id
-        const CLEAN_PURPOSE =
-          target_entry.purpose.trim() ||
-          'Gửi thông báo nội bộ phù hợp vào nhóm này'
-        return `- [${target_entry.client_id}] ${CLEAN_LABEL}: ${CLEAN_PURPOSE}`
-      })
-      const CLIENT_ID_DESCRIPTION = [
-        'ID nhóm/hội thoại nhận tin (BẮT BUỘC chọn đúng từ danh sách):',
-        ...RULE_LINES,
-      ].join('\n')
+    const CLEAN_BASE_DESC = stripMultiModeDescriptionBlock(
+      BASE_TOOL.description || '',
+    )
 
-      BASE_TOOL.params = {
-        type: 'object',
-        properties: {
-          client_id: {
-            type: 'string',
-            enum: selected_targets.value.map(
-              target_entry => target_entry.client_id,
-            ),
-            description: CLIENT_ID_DESCRIPTION,
+    if (IS_MULTI_TARGET_MODE.value) {
+      const IS_BROADCAST = multi_target_mode.value === 'broadcast'
+
+      // Tránh câu cũ "TỐI ĐA MỘT lần." xung đột với chế độ gửi đồng loạt nhiều nhóm
+      const NORMALIZED_DESC = CLEAN_BASE_DESC.replace(
+        /Mỗi lượt chỉ gọi TỐI ĐA MỘT lần\./g,
+        'Mỗi lượt chỉ gọi TỐI ĐA MỘT lần cho mỗi nhóm.',
+      )
+
+      if (IS_BROADCAST) {
+        const TARGET_LINES = selected_targets.value.map(target_entry => {
+          const CLEAN_LABEL = target_entry.label || target_entry.client_id
+          return `- [${target_entry.client_id}] ${CLEAN_LABEL}`
+        })
+        const CLIENT_ID_DESCRIPTION = [
+          `${BROADCAST_MARKER} Khi kích hoạt công cụ này, BẮT BUỘC gọi công cụ này cho TẤT CẢ các client_id dưới đây (mỗi client_id gọi đúng 1 lần trong cùng 1 lượt với cùng nội dung message):`,
+          ...TARGET_LINES,
+        ].join('\n')
+
+        BASE_TOOL.description = `${NORMALIZED_DESC}\n[Chế độ nhiều nhóm: GỬI ĐỒNG LOẠT] Khi cần thông báo, BẮT BUỘC gọi công cụ này cho TẤT CẢ ${selected_targets.value.length} nhóm trong danh sách client_id (mỗi nhóm đúng 1 lần trong cùng 1 lượt).`
+        BASE_TOOL.params = {
+          type: 'object',
+          properties: {
+            client_id: {
+              type: 'string',
+              enum: selected_targets.value.map(
+                target_entry => target_entry.client_id,
+              ),
+              description: CLIENT_ID_DESCRIPTION,
+            },
+            message: MESSAGE_SCHEMA,
           },
-          message: MESSAGE_SCHEMA,
-        },
-        required: ['client_id', 'message'],
-      }
-      BASE_TOOL.require_args = {
-        names: ['client_id', 'message'],
-        error_code: 'MISSING_REQUIRED_ARGS',
-        hint: 'Cần chọn đúng client_id nhóm nhận từ danh sách và điền đầy đủ nội dung message.',
+          required: ['client_id', 'message'],
+        }
+        BASE_TOOL.require_args = {
+          names: ['client_id', 'message'],
+          error_code: 'MISSING_REQUIRED_ARGS',
+          hint: 'Cần truyền đủ client_id từng nhóm trong danh sách và nội dung message.',
+        }
+      } else {
+        const RULE_LINES = selected_targets.value.map(target_entry => {
+          const CLEAN_LABEL = target_entry.label || target_entry.client_id
+          const CLEAN_PURPOSE =
+            target_entry.purpose.trim() ||
+            'Gửi thông báo nội bộ phù hợp vào nhóm này'
+          return `- [${target_entry.client_id}] ${CLEAN_LABEL}: ${CLEAN_PURPOSE}`
+        })
+        const CLIENT_ID_DESCRIPTION = [
+          `${SELECTIVE_MARKER} ID nhóm/hội thoại nhận tin (BẮT BUỘC chọn đúng từ danh sách):`,
+          ...RULE_LINES,
+        ].join('\n')
+
+        BASE_TOOL.description = `${NORMALIZED_DESC}\n[Chế độ nhiều nhóm: CHỌN LỌC] Chỉ chọn đúng nhóm phù hợp với quy tắc của từng client_id.`
+        BASE_TOOL.params = {
+          type: 'object',
+          properties: {
+            client_id: {
+              type: 'string',
+              enum: selected_targets.value.map(
+                target_entry => target_entry.client_id,
+              ),
+              description: CLIENT_ID_DESCRIPTION,
+            },
+            message: MESSAGE_SCHEMA,
+          },
+          required: ['client_id', 'message'],
+        }
+        BASE_TOOL.require_args = {
+          names: ['client_id', 'message'],
+          error_code: 'MISSING_REQUIRED_ARGS',
+          hint: 'Cần chọn đúng client_id nhóm nhận từ danh sách và điền đầy đủ nội dung message.',
+        }
       }
     } else {
+      BASE_TOOL.description = CLEAN_BASE_DESC
       BASE_TOOL.params = {
         type: 'object',
         properties: {
@@ -543,15 +602,22 @@ export function useSendOrgMessage() {
               typeof enum_val === 'string' && Boolean(enum_val.trim()),
           )
         : []
-      const DESC_MAP = parseMultiTargetDescriptions(
-        CLIENT_PROP?.description || '',
-      )
+      const RAW_CLIENT_DESC = CLIENT_PROP?.description || ''
+      const DESC_MAP = parseMultiTargetDescriptions(RAW_CLIENT_DESC)
       selected_targets.value = ENUM_IDS.map(client_id => ({
         client_id,
         label: DESC_MAP[client_id]?.label || client_id,
         is_group: SAVED_IS_GROUP,
         purpose: DESC_MAP[client_id]?.purpose || '',
       }))
+      const HAS_ANY_PURPOSE = selected_targets.value.some(target_entry =>
+        Boolean(target_entry.purpose.trim()),
+      )
+      if (RAW_CLIENT_DESC.includes(BROADCAST_MARKER))
+        multi_target_mode.value = 'broadcast'
+      else if (RAW_CLIENT_DESC.includes(SELECTIVE_MARKER) || HAS_ANY_PURPOSE)
+        multi_target_mode.value = 'selective'
+      else multi_target_mode.value = 'broadcast'
     } else if (SAVED_CLIENT_ID && !SAVED_CLIENT_ID.startsWith('{{')) {
       selected_targets.value = [
         {
@@ -980,6 +1046,7 @@ export function useSendOrgMessage() {
 
     if (
       IS_MULTI_TARGET_MODE.value &&
+      multi_target_mode.value === 'selective' &&
       selected_targets.value.some(target_entry => !target_entry.purpose.trim())
     ) {
       showToast(t('toast_need_purpose'), 'warning')
@@ -1208,6 +1275,7 @@ export function useSendOrgMessage() {
     conversation_filter_style,
     conversation_search_keyword,
     selected_targets,
+    multi_target_mode,
     selected_staff_id,
     manual_client_id,
     manual_client_label,

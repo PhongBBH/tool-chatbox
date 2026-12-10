@@ -774,12 +774,72 @@ onMounted(() => {
               </button>
             </div>
 
-            <p
-              v-if="STORE.IS_MULTI_TARGET_MODE.value"
-              class="text-xs text-blue-800/80"
-            >
-              {{ t('multi_rules_desc') }}
-            </p>
+            <!-- Chọn chế độ gửi đồng loạt (mặc định) vs chọn lọc theo tình huống -->
+            <div v-if="STORE.IS_MULTI_TARGET_MODE.value" class="space-y-2">
+              <div class="grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  class="rounded-lg border p-2.5 text-left transition"
+                  :class="
+                    STORE.multi_target_mode.value === 'broadcast'
+                      ? 'border-blue-500 bg-white ring-2 ring-blue-500/20'
+                      : 'border-blue-200/70 bg-white/60 hover:bg-white'
+                  "
+                  @click="STORE.multi_target_mode.value = 'broadcast'"
+                >
+                  <div class="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                    <span
+                      class="flex h-3.5 w-3.5 items-center justify-center rounded-full border"
+                      :class="
+                        STORE.multi_target_mode.value === 'broadcast'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-white'
+                      "
+                    >
+                      <Check
+                        v-if="STORE.multi_target_mode.value === 'broadcast'"
+                        class="h-2.5 w-2.5"
+                      />
+                    </span>
+                    {{ t('multi_mode_broadcast') }}
+                  </div>
+                  <p class="mt-1 text-[11px] leading-relaxed text-slate-500">
+                    {{ t('multi_mode_broadcast_desc') }}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  class="rounded-lg border p-2.5 text-left transition"
+                  :class="
+                    STORE.multi_target_mode.value === 'selective'
+                      ? 'border-blue-500 bg-white ring-2 ring-blue-500/20'
+                      : 'border-blue-200/70 bg-white/60 hover:bg-white'
+                  "
+                  @click="STORE.multi_target_mode.value = 'selective'"
+                >
+                  <div class="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                    <span
+                      class="flex h-3.5 w-3.5 items-center justify-center rounded-full border"
+                      :class="
+                        STORE.multi_target_mode.value === 'selective'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-white'
+                      "
+                    >
+                      <Check
+                        v-if="STORE.multi_target_mode.value === 'selective'"
+                        class="h-2.5 w-2.5"
+                      />
+                    </span>
+                    {{ t('multi_mode_selective') }}
+                  </div>
+                  <p class="mt-1 text-[11px] leading-relaxed text-slate-500">
+                    {{ t('multi_mode_selective_desc') }}
+                  </p>
+                </button>
+              </div>
+            </div>
 
             <div class="space-y-2">
               <div
@@ -819,8 +879,14 @@ onMounted(() => {
                   </button>
                 </div>
 
-                <!-- Ô mô tả quy tắc xuất hiện tự động khi chọn >= 2 đích -->
-                <div v-if="STORE.IS_MULTI_TARGET_MODE.value" class="mt-2 space-y-1.5">
+                <!-- Chỉ hiện ô nhập quy tắc khi người dùng chọn chế độ "Gửi chọn lọc theo tình huống" -->
+                <div
+                  v-if="
+                    STORE.IS_MULTI_TARGET_MODE.value &&
+                    STORE.multi_target_mode.value === 'selective'
+                  "
+                  class="mt-2 space-y-1.5"
+                >
                   <input
                     :value="target_entry.purpose"
                     type="text"

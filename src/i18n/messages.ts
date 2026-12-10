@@ -75,9 +75,15 @@ const VI_MESSAGES = {
   manual_client_is_group: 'Là nhóm chat (is_group = true)',
   manual_client_add: 'Thêm đích',
 
-  multi_rules_title: 'Quy tắc để AI chọn đúng nhóm nhận',
+  multi_rules_title: 'Cách gửi khi chọn nhiều nhóm',
   multi_rules_desc:
     'Mô tả ngắn gọn khi nào AI cần gửi tin vào từng nhóm. AI sẽ đọc mô tả này để chọn đúng client_id.',
+  multi_mode_broadcast: 'Gửi đồng loạt tất cả nhóm',
+  multi_mode_broadcast_desc:
+    'Mặc định — không cần nhập gì thêm. Khi chốt đơn/lịch hẹn, AI sẽ tự động gửi đủ vào tất cả các nhóm đã chọn bên dưới.',
+  multi_mode_selective: 'Gửi chọn lọc theo tình huống',
+  multi_mode_selective_desc:
+    'Nhập điều kiện cho từng nhóm để AI tự phân loại gửi đúng nhóm tương ứng.',
   purpose_placeholder:
     'Ví dụ: Gửi khi khách đã chốt đặt bàn hoặc chốt món...',
   quick_rule_booking: 'Khi khách chốt đặt bàn / đặt món',
@@ -193,9 +199,15 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   manual_client_is_group: 'Is group chat (is_group = true)',
   manual_client_add: 'Add target',
 
-  multi_rules_title: 'Rules for AI to choose the right group',
+  multi_rules_title: 'Delivery mode for multiple groups',
   multi_rules_desc:
     'Describe when AI should notify each group. The model reads these rules to pick the matching client_id.',
+  multi_mode_broadcast: 'Broadcast to all selected groups',
+  multi_mode_broadcast_desc:
+    'Default — no rules required. AI automatically sends the notification to every selected group below.',
+  multi_mode_selective: 'Route selectively by rule',
+  multi_mode_selective_desc:
+    'Add a short rule per group so AI picks the matching group for each situation.',
   purpose_placeholder:
     'Example: Send when customer confirms a table booking or order...',
   quick_rule_booking: 'When customer confirms booking / order',
