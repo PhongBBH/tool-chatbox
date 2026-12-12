@@ -65,6 +65,10 @@ const VI_MESSAGES = {
   conv_badge_direct: 'Chat 1-1',
   conv_selected_count: 'Đã chọn',
   conv_clear_all: 'Bỏ chọn tất cả',
+  conv_limit_reached_banner:
+    'Đã đạt giới hạn tối đa 5 nhóm/hội thoại trong 1 công cụ để tránh bị Zalo/nền tảng đánh spam và đảm bảo AI phản hồi nhanh.',
+  conv_limit_exceeded_toast:
+    'Tối đa chỉ được chọn 5 nhóm/hội thoại trong 1 công cụ để tránh rủi ro spam và quá tải lượt gọi AI.',
   conv_mixed_type_warning:
     'Trên Zalo cá nhân, 1 công cụ chỉ nên chọn nhiều đích cùng loại (toàn bộ là Nhóm hoặc toàn bộ là Chat 1-1) để cờ is_group luôn chính xác.',
   conv_anti_loop_warning:
@@ -181,6 +185,10 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   conv_badge_direct: 'Direct',
   conv_selected_count: 'Selected',
   conv_clear_all: 'Clear all',
+  conv_limit_reached_banner:
+    'Reached the maximum limit of 5 groups/conversations per tool to avoid platform spam flags and keep AI responses fast.',
+  conv_limit_exceeded_toast:
+    'You can select at most 5 groups/conversations per tool to avoid spam/rate-limit risks.',
   conv_mixed_type_warning:
     'On Zalo Personal, keep all targets in one tool of the same type (all Groups or all Direct chats) so is_group stays accurate.',
   conv_anti_loop_warning:

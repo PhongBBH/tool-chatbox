@@ -502,11 +502,26 @@ onMounted(() => {
             </p>
           </div>
           <span
-            v-if="STORE.selected_targets.value.length > 0"
-            class="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-700"
+            class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+            :class="
+              STORE.IS_TARGET_LIMIT_REACHED.value
+                ? 'bg-amber-100 text-amber-800'
+                : STORE.selected_targets.value.length > 0
+                  ? 'bg-blue-100 text-blue-700'
+                  : 'bg-slate-100 text-slate-600'
+            "
           >
-            {{ t('conv_selected_count') }}: {{ STORE.selected_targets.value.length }}
+            {{ t('conv_selected_count') }}: {{ STORE.selected_targets.value.length }} / {{ STORE.MAX_SELECTED_TARGETS }}
           </span>
+        </div>
+
+        <!-- Thông báo đạt giới hạn tối đa 5 nhóm -->
+        <div
+          v-if="STORE.IS_TARGET_LIMIT_REACHED.value"
+          class="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+        >
+          <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <span>{{ t('conv_limit_reached_banner') }}</span>
         </div>
 
         <!-- Cảnh báo chống vòng lặp tự trả lời -->
@@ -635,7 +650,9 @@ onMounted(() => {
               :class="
                 STORE.isConversationSelected(conv_entry.fb_client_id)
                   ? 'bg-blue-50/80'
-                  : 'bg-white hover:bg-slate-50'
+                  : STORE.IS_TARGET_LIMIT_REACHED.value
+                    ? 'bg-white opacity-50 cursor-not-allowed'
+                    : 'bg-white hover:bg-slate-50'
               "
               @click="STORE.toggleConversationTarget(conv_entry)"
             >
@@ -737,7 +754,10 @@ onMounted(() => {
                 </label>
                 <button
                   type="button"
-                  :disabled="!STORE.manual_client_id.value.trim()"
+                  :disabled="
+                    !STORE.manual_client_id.value.trim() ||
+                    STORE.IS_TARGET_LIMIT_REACHED.value
+                  "
                   class="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800 disabled:opacity-40"
                   @click="STORE.addManualTarget()"
                 >

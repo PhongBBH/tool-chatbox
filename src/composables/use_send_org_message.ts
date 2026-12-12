@@ -48,6 +48,8 @@ const DEFAULT_MESSAGE_DESCRIPTION =
 const ALL_ORGS_FILTER = '__ALL__'
 const PLATFORM_ZALO_PERSONAL = 'ZALO_PERSONAL'
 const DEMO_NETWORK_DELAY_MS = 350
+/** Giới hạn tối đa số nhóm/hội thoại trong 1 công cụ để tránh Zalo/Meta đánh spam và quá tải lượt gọi AI */
+export const MAX_SELECTED_TARGETS = 5
 
 /** Nguồn gốc token sẽ dùng để đồng bộ vào Agent Secret Store */
 export type TokenSourceKind = 'page_token' | 'org_secret' | 'existing_secret' | 'manual' | 'missing'
@@ -335,6 +337,11 @@ export function useSendOrgMessage() {
 
   /** Cờ xác định có phải chế độ chọn nhiều nhóm hay không */
   const IS_MULTI_TARGET_MODE = computed(() => selected_targets.value.length > 1)
+
+  /** Cờ xác định đã đạt giới hạn tối đa số đích nhận hay chưa */
+  const IS_TARGET_LIMIT_REACHED = computed(
+    () => selected_targets.value.length >= MAX_SELECTED_TARGETS,
+  )
 
   /** Cờ cảnh báo vòng lặp khi trang đích trùng với trang đang chạy trợ lý ảo */
   const SHOW_ANTI_LOOP_WARNING = computed(
@@ -866,6 +873,11 @@ export function useSendOrgMessage() {
       return
     }
 
+    if (selected_targets.value.length >= MAX_SELECTED_TARGETS) {
+      showToast(t('conv_limit_exceeded_toast'), 'warning')
+      return
+    }
+
     const NEW_TARGET: ITargetDestination = {
       client_id: conv_record.fb_client_id,
       label:
@@ -892,6 +904,10 @@ export function useSendOrgMessage() {
     if (!CLEAN_ID) return
     if (isConversationSelected(CLEAN_ID)) {
       manual_client_id.value = ''
+      return
+    }
+    if (selected_targets.value.length >= MAX_SELECTED_TARGETS) {
+      showToast(t('conv_limit_exceeded_toast'), 'warning')
       return
     }
     selected_targets.value = [
@@ -984,6 +1000,11 @@ export function useSendOrgMessage() {
   async function saveConfiguration(): Promise<boolean> {
     if (!selected_page_id.value || !selected_targets.value.length) {
       showToast(t('toast_need_page_and_target'), 'warning')
+      return false
+    }
+
+    if (selected_targets.value.length > MAX_SELECTED_TARGETS) {
+      showToast(t('conv_limit_exceeded_toast'), 'warning')
       return false
     }
 
@@ -1233,12 +1254,14 @@ export function useSendOrgMessage() {
 
     // Computed
     ALL_ORGS_FILTER,
+    MAX_SELECTED_TARGETS,
     SELECTED_PAGE,
     FILTERED_PAGES,
     TARGET_SECRET_NAME,
     IS_SECRET_PRESENT_IN_AGENT,
     RESOLVED_TOKEN_SOURCE,
     IS_MULTI_TARGET_MODE,
+    IS_TARGET_LIMIT_REACHED,
     SHOW_ANTI_LOOP_WARNING,
     HAS_MIXED_ZALO_TARGET_TYPES,
     CONFIG_STATUS,
