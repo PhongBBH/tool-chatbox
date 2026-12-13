@@ -94,6 +94,16 @@ const VI_MESSAGES = {
   quick_rule_support: 'Khi khách khiếu nại / cần nhân viên xử lý',
   quick_rule_broadcast: 'Gửi đồng loạt cùng các nhóm khác khi chốt đơn',
 
+  appendix_title: '3. Tự động đính kèm thông tin khách (không bắt buộc)',
+  appendix_desc:
+    'Hệ thống RETION tự điền trực tiếp từ ngữ cảnh hội thoại thật — AI không cần đoán hay bịa.',
+  appendix_client_id_label: 'Đính kèm User ID khách hàng ({{ctx.client_id}})',
+  appendix_chat_link_label: 'Đính kèm Link hội thoại',
+  appendix_chat_link_placeholder:
+    'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}',
+  appendix_chat_link_hint:
+    'Hỗ trợ biến tự động: {{ctx.page_id}}, {{ctx.client_id}}, {{ctx.org_id}}. Bạn có thể sửa lại mẫu link cho khớp giao diện chat của tổ chức.',
+
   action_save: 'Lưu cấu hình',
   action_saving: 'Đang lưu...',
   action_sync_token: 'Đồng bộ lại token',
@@ -216,6 +226,16 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   quick_rule_booking: 'When customer confirms booking / order',
   quick_rule_support: 'When customer complains / needs human help',
   quick_rule_broadcast: 'Send alongside other groups on confirmed order',
+
+  appendix_title: '3. Auto-append customer info (optional)',
+  appendix_desc:
+    'Filled automatically by RETION Harness from real conversation context — the AI never guesses.',
+  appendix_client_id_label: 'Append customer User ID ({{ctx.client_id}})',
+  appendix_chat_link_label: 'Append conversation link',
+  appendix_chat_link_placeholder:
+    'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}',
+  appendix_chat_link_hint:
+    'Supported placeholders: {{ctx.page_id}}, {{ctx.client_id}}, {{ctx.org_id}}. Adjust the URL template if needed.',
 
   action_save: 'Save Configuration',
   action_saving: 'Saving...',

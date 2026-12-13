@@ -44,6 +44,15 @@ const SECRET_PREFIX = 'ORG_MSG_TOKEN_'
 const SECRET_MAX_LENGTH = 64
 const MULTI_TARGET_PLACEHOLDER = '{{args.client_id}}'
 const MESSAGE_PLACEHOLDER = '{{args.message}}'
+const DEFAULT_TOOL_TIMEOUT_MS = 15_000
+const DEFAULT_ERROR_CODE = 'SEND_ORG_MESSAGE_FAILED'
+const DEFAULT_ERROR_HINT =
+  'Chưa gửi được tin nhắn sang nhóm/hội thoại nội bộ. DỪNG gọi lại công cụ này (trả tools: []), trả lời khách bình thường và TUYỆT ĐỐI không nói đã chuyển thông tin cho bộ phận liên quan xong.'
+const CLIENT_ID_LINE_PREFIX = '• User Id: '
+const CLIENT_ID_PLACEHOLDER = '{{ctx.client_id}}'
+const CHAT_LINK_LINE_PREFIX = '• Link chat: '
+const DEFAULT_CHAT_LINK_TEMPLATE =
+  'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}'
 const DEFAULT_MESSAGE_DESCRIPTION =
   'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin khách đã chốt. Không bịa thêm thông tin.'
 const ALL_ORGS_FILTER = '__ALL__'
@@ -224,6 +233,7 @@ export function useSendOrgMessage() {
   const is_syncing_token = ref(false)
   const is_testing_send = ref(false)
   const has_just_saved = ref(false)
+  const save_error_message = ref('')
   const init_error_message = ref('')
 
   // Dữ liệu gốc từ RETION
@@ -247,6 +257,9 @@ export function useSendOrgMessage() {
   const conversation_search_keyword = ref('')
   const selected_targets = ref<ITargetDestination[]>([])
   const multi_target_mode = ref<MultiTargetDeliveryMode>('broadcast')
+  const append_client_id = ref(false)
+  const append_chat_link = ref(false)
+  const chat_link_template = ref(DEFAULT_CHAT_LINK_TEMPLATE)
 
   // Nhập thủ công client_id dự phòng
   const manual_client_id = ref('')
@@ -379,10 +392,23 @@ export function useSendOrgMessage() {
     return 'ready'
   })
 
-  /** Dựng bản xem trước / bản ghi của `IToolConfig` dựa trên lựa chọn hiện tại trên form */
-  const GENERATED_TOOL_PATCH = computed<IToolConfig>(() => {
-    const BASE_TOOL: IToolConfig = matched_tool_config.value
-      ? cloneDeep(matched_tool_config.value)
+  /** Dựng chuỗi template `request.body.message.text` kèm phần tự động đính kèm (nếu bật) */
+  function buildMessageTextTemplate(): string {
+    const LINES = [MESSAGE_PLACEHOLDER]
+    if (append_client_id.value)
+      LINES.push(`${CLIENT_ID_LINE_PREFIX}${CLIENT_ID_PLACEHOLDER}`)
+    if (append_chat_link.value && chat_link_template.value.trim())
+      LINES.push(`${CHAT_LINK_LINE_PREFIX}${chat_link_template.value.trim()}`)
+    return LINES.join('\n')
+  }
+
+  /**
+   * Gộp các cấu hình đang chọn trên form lên một bản tool nền (ưu tiên bản mới nhất đọc từ DB khi lưu)
+   * để tránh đè mất các trường người dùng vừa sửa bên ngoài như `is_active` hay `description`.
+   */
+  function buildPatchedToolConfig(source_tool?: IToolConfig | null): IToolConfig {
+    const BASE_TOOL: IToolConfig = source_tool
+      ? cloneDeep(source_tool)
       : {
           name: frame_state.value.tool_name || 'send_org_msg',
           is_active: true,
@@ -410,7 +436,7 @@ export function useSendOrgMessage() {
         : selected_targets.value[0]?.client_id || '',
       is_group: RESOLVED_IS_GROUP,
       message: {
-        text: MESSAGE_PLACEHOLDER,
+        text: buildMessageTextTemplate(),
       },
     }
 
@@ -526,10 +552,19 @@ export function useSendOrgMessage() {
         Authorization: `{{secret.${SECRET_NAME}}}`,
       },
       body: BODY_PAYLOAD,
+      timeout: BASE_TOOL.request?.timeout || DEFAULT_TOOL_TIMEOUT_MS,
+      require_body: true,
+      error_code: BASE_TOOL.request?.error_code || DEFAULT_ERROR_CODE,
+      error_hint: BASE_TOOL.request?.error_hint || DEFAULT_ERROR_HINT,
     }
 
     return BASE_TOOL
-  })
+  }
+
+  /** Dựng bản xem trước của `IToolConfig` dựa trên lựa chọn hiện tại trên form */
+  const GENERATED_TOOL_PATCH = computed<IToolConfig>(() =>
+    buildPatchedToolConfig(matched_tool_config.value),
+  )
 
   /** Tìm đúng workflow và tool đang mở trong `ai_agent_workflow_configs` */
   function locateToolInWorkflows(
@@ -577,6 +612,28 @@ export function useSendOrgMessage() {
       tool_config.request?.headers?.Authorization,
     )
     selected_page_id.value = SAVED_PAGE_ID
+
+    // Khôi phục tuỳ chọn tự động đính kèm User Id / Link chat từ template message.text
+    const SAVED_MESSAGE_OBJ = BODY.message as
+      | Record<string, unknown>
+      | undefined
+    const SAVED_TEXT_TEMPLATE =
+      typeof SAVED_MESSAGE_OBJ?.text === 'string'
+        ? SAVED_MESSAGE_OBJ.text
+        : ''
+    append_client_id.value = SAVED_TEXT_TEMPLATE.includes(
+      `${CLIENT_ID_LINE_PREFIX}${CLIENT_ID_PLACEHOLDER}`,
+    )
+    const LINK_LINE_MATCH = SAVED_TEXT_TEMPLATE.match(
+      new RegExp(`^${CHAT_LINK_LINE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(.+)$`, 'm'),
+    )
+    if (LINK_LINE_MATCH?.[1]) {
+      append_chat_link.value = true
+      chat_link_template.value = LINK_LINE_MATCH[1].trim()
+    } else {
+      append_chat_link.value = false
+      chat_link_template.value = DEFAULT_CHAT_LINK_TEMPLATE
+    }
 
     // Khôi phục chế độ nhiều nhóm (enum) hoặc 1 nhóm cố định
     if (SAVED_CLIENT_ID === MULTI_TARGET_PLACEHOLDER) {
@@ -1002,17 +1059,22 @@ export function useSendOrgMessage() {
 
   /** Lưu toàn bộ cấu hình: đồng bộ khoá bí mật trước, sau đó merge và lưu `ai_agent_workflow_configs` */
   async function saveConfiguration(): Promise<boolean> {
+    save_error_message.value = ''
+
     if (!selected_page_id.value || !selected_targets.value.length) {
+      save_error_message.value = t('toast_need_page_and_target')
       showToast(t('toast_need_page_and_target'), 'warning')
       return false
     }
 
     if (selected_targets.value.length > MAX_SELECTED_TARGETS) {
+      save_error_message.value = t('conv_limit_exceeded_toast')
       showToast(t('conv_limit_exceeded_toast'), 'warning')
       return false
     }
 
     if (HAS_MIXED_ZALO_TARGET_TYPES.value) {
+      save_error_message.value = t('conv_mixed_type_warning')
       showToast(t('conv_mixed_type_warning'), 'warning')
       return false
     }
@@ -1022,11 +1084,13 @@ export function useSendOrgMessage() {
       multi_target_mode.value === 'selective' &&
       selected_targets.value.some(target_entry => !target_entry.purpose.trim())
     ) {
+      save_error_message.value = t('toast_need_purpose')
       showToast(t('toast_need_purpose'), 'warning')
       return false
     }
 
     if (RESOLVED_TOKEN_SOURCE.value.kind === 'missing') {
+      save_error_message.value = t('toast_need_token')
       showToast(t('toast_need_token'), 'warning')
       return false
     }
@@ -1088,6 +1152,7 @@ export function useSendOrgMessage() {
         matched_tool_config.value?.name || frame_state.value.tool_name
 
       let is_replaced = false
+      let patched_tool_saved: IToolConfig | null = null
       for (const WORKFLOW_ENTRY of WORKFLOWS_CLONE) {
         if (TARGET_WF_NAME && WORKFLOW_ENTRY.name !== TARGET_WF_NAME) continue
         if (!isArray(WORKFLOW_ENTRY.tools)) continue
@@ -1095,15 +1160,18 @@ export function useSendOrgMessage() {
           tool_entry => tool_entry.name === TARGET_TOOL_NAME,
         )
         if (TOOL_INDEX >= 0) {
-          WORKFLOW_ENTRY.tools[TOOL_INDEX] = cloneDeep(
-            GENERATED_TOOL_PATCH.value,
+          // Gộp trực tiếp lên bản tool mới đọc từ DB để không đè mất description/is_active vừa sửa ở ngoài
+          patched_tool_saved = buildPatchedToolConfig(
+            WORKFLOW_ENTRY.tools[TOOL_INDEX],
           )
+          WORKFLOW_ENTRY.tools[TOOL_INDEX] = patched_tool_saved
           is_replaced = true
           break
         }
       }
 
-      if (!is_replaced) {
+      if (!is_replaced || !patched_tool_saved) {
+        save_error_message.value = t('status_tool_not_found')
         showToast(t('status_tool_not_found'), 'error')
         return false
       }
@@ -1113,7 +1181,7 @@ export function useSendOrgMessage() {
         WORKFLOWS_CLONE,
       )
       agent_setting.value = UPDATED_AGENT
-      matched_tool_config.value = cloneDeep(GENERATED_TOOL_PATCH.value)
+      matched_tool_config.value = cloneDeep(patched_tool_saved)
       has_just_saved.value = true
 
       // Báo trang cha RETION nạp lại ai_agent_workflow_configs mới từ DB để tránh ghi đè bản cũ trong RAM
@@ -1131,10 +1199,10 @@ export function useSendOrgMessage() {
       )
       return true
     } catch (e) {
-      showToast(
-        e instanceof Error ? e.message : 'Lưu cấu hình thất bại',
-        'error',
-      )
+      const ERROR_TEXT =
+        e instanceof Error ? e.message : 'Lưu cấu hình thất bại'
+      save_error_message.value = ERROR_TEXT
+      showToast(ERROR_TEXT, 'error')
       return false
     } finally {
       is_saving.value = false
@@ -1155,6 +1223,18 @@ export function useSendOrgMessage() {
 
     const MESSAGE_CONTENT = test_message_text.value.trim()
     if (!MESSAGE_CONTENT) return
+
+    const PREVIEW_TEXT = buildMessageTextTemplate()
+      .replace(MESSAGE_PLACEHOLDER, MESSAGE_CONTENT)
+      .replace(/\{\{ctx\.client_id\}\}/g, TARGET_ENTRY.client_id)
+      .replace(
+        /\{\{ctx\.page_id\}\}/g,
+        session_state.value.page_id || selected_page_id.value,
+      )
+      .replace(
+        /\{\{ctx\.org_id\}\}/g,
+        SELECTED_PAGE.value?.org_id || 'demo_org_id',
+      )
 
     const AUTH_TOKEN = RESOLVED_TOKEN_SOURCE.value.token_value
     if (!AUTH_TOKEN && !session_state.value.is_demo_mode) {
@@ -1187,7 +1267,7 @@ export function useSendOrgMessage() {
         target_page_id: selected_page_id.value,
         client_id: TARGET_ENTRY.client_id,
         is_group: TARGET_ENTRY.is_group,
-        message_text: MESSAGE_CONTENT,
+        message_text: PREVIEW_TEXT,
         auth_token: AUTH_TOKEN,
       })
 
@@ -1237,6 +1317,7 @@ export function useSendOrgMessage() {
     is_syncing_token,
     is_testing_send,
     has_just_saved,
+    save_error_message,
     init_error_message,
 
     // Dữ liệu danh mục
@@ -1256,6 +1337,9 @@ export function useSendOrgMessage() {
     conversation_search_keyword,
     selected_targets,
     multi_target_mode,
+    append_client_id,
+    append_chat_link,
+    chat_link_template,
     manual_client_id,
     manual_client_label,
     manual_client_is_group,

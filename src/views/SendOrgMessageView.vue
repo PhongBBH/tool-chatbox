@@ -963,6 +963,52 @@ onMounted(() => {
         </template>
       </section>
 
+      <!-- BƯỚC 3: TỰ ĐỘNG ĐÍNH KÈM THÔNG TIN KHÁCH (KHÔNG BẮT BUỘC) -->
+      <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900">
+            {{ t('appendix_title') }}
+          </h2>
+          <p class="mt-0.5 text-xs text-slate-500">
+            {{ t('appendix_desc') }}
+          </p>
+        </div>
+
+        <div class="space-y-2">
+          <label class="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
+            <input
+              v-model="STORE.append_client_id.value"
+              type="checkbox"
+              class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span>{{ t('appendix_client_id_label') }}</span>
+          </label>
+
+          <div class="space-y-1.5">
+            <label class="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
+              <input
+                v-model="STORE.append_chat_link.value"
+                type="checkbox"
+                class="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>{{ t('appendix_chat_link_label') }}</span>
+            </label>
+
+            <div v-if="STORE.append_chat_link.value" class="pl-6 space-y-1">
+              <input
+                v-model="STORE.chat_link_template.value"
+                type="text"
+                :placeholder="t('appendix_chat_link_placeholder')"
+                class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+              <p class="text-[11px] text-slate-400">
+                {{ t('appendix_chat_link_hint') }}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- THANH HÀNH ĐỘNG CHÍNH -->
       <div
         class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3"
@@ -1013,6 +1059,24 @@ onMounted(() => {
         >
           <Send class="h-3.5 w-3.5" />
           {{ t('action_test_toggle') }}
+        </button>
+      </div>
+
+      <!-- Thông báo lỗi trực tiếp ngay dưới nút Lưu (tránh bị khuất toast trong iframe) -->
+      <div
+        v-if="STORE.save_error_message.value"
+        class="flex items-start justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+      >
+        <div class="flex items-start gap-2">
+          <ShieldAlert class="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+          <span class="leading-relaxed">{{ STORE.save_error_message.value }}</span>
+        </div>
+        <button
+          type="button"
+          class="rounded p-0.5 text-rose-700/70 hover:bg-rose-100 hover:text-rose-900"
+          @click="STORE.save_error_message.value = ''"
+        >
+          <X class="h-3.5 w-3.5" />
         </button>
       </div>
 

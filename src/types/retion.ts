@@ -159,8 +159,14 @@ export interface IToolRequestConfig {
   query?: Record<string, unknown>
   /** Body gửi lên API */
   body?: Record<string, unknown>
-  /** Thời gian chờ tối đa (ms) */
-  timeout_ms?: number
+  /** Thời gian chờ tối đa (ms) theo chuẩn IToolHttpRequest của RETION */
+  timeout?: number
+  /** Bắt buộc phản hồi 2xx phải có body để tránh coi 2xx rỗng là đã gửi thành công */
+  require_body?: boolean
+  /** Mã lỗi trả về cho model khi gọi API thất bại */
+  error_code?: string
+  /** Gợi ý cho model dừng gọi lặp và trả lời an toàn khi gửi tin thất bại */
+  error_hint?: string
 }
 
 /** Cấu hình 1 tool trong `ai_agent_workflow_configs[].tools` */
