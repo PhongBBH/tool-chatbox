@@ -1016,6 +1016,29 @@ onMounted(() => {
         </button>
       </div>
 
+      <!-- Thông báo đã lưu + nhắc tải lại trang cha tránh bị ghi đè bản cũ trong RAM -->
+      <div
+        v-if="STORE.has_just_saved.value"
+        class="flex items-start justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900"
+      >
+        <div class="flex items-start gap-2">
+          <CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <div class="space-y-0.5">
+            <p class="font-semibold">{{ t('save_reload_notice_title') }}</p>
+            <p class="leading-relaxed text-emerald-800">
+              {{ t('save_reload_notice_desc') }}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="rounded p-0.5 text-emerald-700/70 hover:bg-emerald-100 hover:text-emerald-900"
+          @click="STORE.has_just_saved.value = false"
+        >
+          <X class="h-3.5 w-3.5" />
+        </button>
+      </div>
+
       <!-- KHỐI GỬI TIN NHẮN THỬ NGHIỆM -->
       <section
         v-if="STORE.is_test_panel_open.value"

@@ -14,6 +14,7 @@ import {
   type ConversationDisplayStyle,
 } from '@/api/retion_api'
 import { RETION_HOSTS, TOOL_SEND_MESSAGE_ENDPOINT } from '@/app/hosts'
+import { notifyParentToolConfigSaved } from '@/app/iframe_height'
 import { useSession } from '@/app/session'
 import { showToast } from '@/composables/use_toast'
 import { useI18n } from '@/i18n/messages'
@@ -222,6 +223,7 @@ export function useSendOrgMessage() {
   const is_saving = ref(false)
   const is_syncing_token = ref(false)
   const is_testing_send = ref(false)
+  const has_just_saved = ref(false)
   const init_error_message = ref('')
 
   // Dữ liệu gốc từ RETION
@@ -854,6 +856,7 @@ export function useSendOrgMessage() {
     selected_page_id.value = next_page_id
     selected_targets.value = []
     manual_auth_token.value = ''
+    has_just_saved.value = false
     last_test_result.value = null
     await Promise.all([
       loadPageToken(),
@@ -863,6 +866,7 @@ export function useSendOrgMessage() {
 
   /** Bật/tắt chọn một hội thoại hoặc nhóm chat trong danh sách đích nhận */
   function toggleConversationTarget(conv_record: IConversationRecord): void {
+    has_just_saved.value = false
     const EXISTING_INDEX = selected_targets.value.findIndex(
       target_entry => target_entry.client_id === conv_record.fb_client_id,
     )
@@ -1037,6 +1041,7 @@ export function useSendOrgMessage() {
           window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
         )
         matched_tool_config.value = cloneDeep(GENERATED_TOOL_PATCH.value)
+        has_just_saved.value = true
         if (TOKEN_TO_SYNC) {
           harness_secrets.value = uniqBy(
             [
@@ -1109,6 +1114,14 @@ export function useSendOrgMessage() {
       )
       agent_setting.value = UPDATED_AGENT
       matched_tool_config.value = cloneDeep(GENERATED_TOOL_PATCH.value)
+      has_just_saved.value = true
+
+      // Báo trang cha RETION nạp lại ai_agent_workflow_configs mới từ DB để tránh ghi đè bản cũ trong RAM
+      notifyParentToolConfigSaved({
+        agent_id: AGENT_ID,
+        workflow_name: TARGET_WF_NAME,
+        tool_name: TARGET_TOOL_NAME,
+      })
 
       showToast(
         TOKEN_TO_SYNC
@@ -1223,6 +1236,7 @@ export function useSendOrgMessage() {
     is_saving,
     is_syncing_token,
     is_testing_send,
+    has_just_saved,
     init_error_message,
 
     // Dữ liệu danh mục

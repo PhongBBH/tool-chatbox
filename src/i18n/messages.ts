@@ -119,6 +119,9 @@ const VI_MESSAGES = {
   toast_save_success: 'Đã lưu cấu hình công cụ và đồng bộ khoá bí mật thành công.',
   toast_save_no_token_success:
     'Đã lưu cấu hình công cụ (giữ nguyên khoá bí mật hiện có).',
+  save_reload_notice_title: 'Đã lưu cấu hình thành công!',
+  save_reload_notice_desc:
+    'Lưu ý tạm thời: hãy đóng và mở lại cửa sổ Trợ lý ảo (hoặc tải lại trang) trước khi bật/tắt công tắc hay chỉnh công cụ khác để màn hình bên ngoài không ghi đè lại cài đặt cũ.',
   toast_sync_success: 'Đã đồng bộ khoá bí mật vào Agent Secret Store.',
   toast_need_page_and_target: 'Vui lòng chọn Trang gửi tin và ít nhất 1 đích nhận.',
   toast_need_token:
@@ -239,6 +242,9 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   toast_save_success: 'Configuration saved and secret synced successfully.',
   toast_save_no_token_success:
     'Configuration saved (kept existing secret key).',
+  save_reload_notice_title: 'Configuration saved!',
+  save_reload_notice_desc:
+    'Note: please close and reopen the Virtual Assistant dialog (or reload the page) before toggling switches or editing other tools so the outer screen does not overwrite this configuration.',
   toast_sync_success: 'Secret key synced to Agent Secret Store.',
   toast_need_page_and_target:
     'Please select a Sender Page and at least 1 destination.',
