@@ -1,4 +1,4 @@
-import { cloneDeep, isArray, orderBy, uniqBy, values } from 'lodash-es'
+import { cloneDeep, isArray, orderBy, uniq, uniqBy, values } from 'lodash-es'
 import { computed, ref, watch } from 'vue'
 import {
   CONVERSATION_PAGE_LIMIT,
@@ -25,6 +25,7 @@ import type {
   IMemoryConfig,
   IMemoryStorageConfig,
   IMemoryStoreConfig,
+  IMemoryWriterConfig,
   IOrgInfo,
   IPageSetting,
   IPageSummary,
@@ -57,8 +58,12 @@ const CLIENT_ID_PLACEHOLDER = '{{ctx.client_id}}'
 const CHAT_LINK_LINE_PREFIX = '• Link chat: '
 const DEFAULT_CHAT_LINK_TEMPLATE =
   'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}'
+const LEGACY_MESSAGE_DESCRIPTIONS = [
+  'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin khách đã chốt. Không bịa thêm thông tin.',
+  'Nội dung tin nhắn tóm tắt thông tin gửi vào nhóm/hội thoại nội bộ.',
+]
 const DEFAULT_MESSAGE_DESCRIPTION =
-  'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin khách đã chốt. Không bịa thêm thông tin.'
+  'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin nhận diện (tên khách, SĐT nếu có, giờ/ngày/số người/sản phẩm/dịch vụ...). Khi CẬP NHẬT hoặc HỦY đơn đã chốt trước đó, BẮT BUỘC ghi rõ nhãn [CẬP NHẬT] hoặc [HỦY] kèm lại đầy đủ thông tin nhận diện đơn để bộ phận nội bộ đối chiếu. TUYỆT ĐỐI không bịa thông tin khách chưa cung cấp.'
 const ALL_ORGS_FILTER = '__ALL__'
 const PLATFORM_ZALO_PERSONAL = 'ZALO_PERSONAL'
 const DEMO_NETWORK_DELAY_MS = 350
@@ -78,6 +83,8 @@ const DESCRIPTION_MULTI_BLOCK_REGEX = /\n?\[Chế độ nhiều nhóm:[^\n]*/g
 const DESCRIPTION_ANTI_DUP_BLOCK_REGEX = /\n?\[Chống gửi trùng\][^\n]*/g
 const ANTI_DUP_MEMORY_STORE_NAME = 'org_notify_sent'
 const ANTI_DUP_MEMORY_TOOL_NAME = 'memory_org_notify_sent'
+/** Thời gian sống của bộ nhớ chống trùng (30 phút) để khách quen quay lại sau đó vẫn đặt được đơn tương tự */
+const ANTI_DUP_MEMORY_TTL_MS = 30 * 60 * 1_000
 const ANTI_DUP_MEMORY_MAX_ITEMS = 5
 const ANTI_DUP_MEMORY_MAX_LENGTH = 500
 const SHORTTIME_MEMORY_URL_KEYWORD = 'harness_memory_shorttime'
@@ -123,12 +130,12 @@ function stripManagedDescriptionBlocks(raw_description: string): string {
 
 /** Tạo dòng mô tả chống gửi trùng đặt ở ĐẦU `tool.description` để ép model `reasoning_effort: none` đối chiếu bộ nhớ ngay trong `thinking` */
 function buildAntiDupDescriptionLine(): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) TUYỆT ĐỐI KHÔNG gọi khi khách mới HỎI ý định hoặc xin đổi nhưng CHƯA nói giá trị mới cụ thể (vd "cho anh đổi lại thời gian đc kh?", "muốn đổi giờ/ngày/số người", "đặt bàn đc kh?"); (2) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message khớp nội dung đơn hiện tại VÀ tin nhắn MỚI NHẤT của khách KHÔNG nêu thêm/đổi thông tin cụ thể nào (kể cả câu có chữ "chốt" như "oke chốt vậy nhé", "chốt đơn giúp anh", "chốt nhé", "oke", "oke em", "ok", "vâng", "cảm ơn", icon) -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: []; (3) CHỈ gọi khi đơn đủ thông tin chưa có trong ${ANTI_DUP_MEMORY_TOOL_NAME} hoặc tin nhắn MỚI NHẤT đã nêu rõ GIÁ TRỊ MỚI cụ thể (giờ mới, ngày mới, số người mới, SĐT mới, món mới).`
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) TUYỆT ĐỐI KHÔNG gọi khi khách mới HỎI / đang cân nhắc / thiếu thông tin bắt buộc trợ lý còn cần hỏi thêm (vd "đặt bàn 2 người" chưa có giờ, "cho anh đổi giờ đc kh?" chưa nói giờ mới, "hủy có mất phí không?", hoặc hỏi lại/thắc mắc tiện ích kèm số đơn cũ như "bàn 5 người 17h có phòng riêng không?"); (2) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message khớp đơn hiện tại VÀ tin nhắn MỚI NHẤT không đổi/hủy thông tin cụ thể (áp dụng MỌI ngôn ngữ Việt/Anh/teencode/emoji, kể cả câu có chữ "chốt" như "oke chốt vậy nhé", "chốt đơn giúp anh", "chốt nhé", "ok deal", "confirmed", "oke em", "vâng", "cảm ơn", "👍") -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: []; (3) CHỈ gọi khi: (a) khách chốt đơn/lịch ĐỦ thông tin chưa có trong bộ nhớ, (b) khách nêu RÕ GIÁ TRỊ THAY ĐỔI cụ thể (giờ/ngày/số người/SĐT/món mới -> ghi nhãn [CẬP NHẬT] kèm đầy đủ thông tin nhận diện đơn), hoặc (c) khách xác nhận HỦY HẲN đơn đã chốt (-> ghi nhãn [HỦY] kèm đầy đủ thông tin nhận diện đơn).`
 }
 
 /** Tạo dòng nhắc đối chiếu bộ nhớ gắn vào `workflow.instruction` để đồng bộ với mô tả tool */
 function buildWorkflowAntiDupLine(composite_tool_name: string): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message ở đầu hội thoại và ghi kết quả vào "thinking": (1) Khách mới hỏi ý định đổi ("đổi lại thời gian đc kh?") mà chưa nêu giá trị mới cụ thể -> trả tools: []; (2) Đơn đã trùng last_sent_message và khách không nêu thông tin mới (kể cả "oke chốt vậy nhé", "chốt nhé", "oke em", "ok", "cảm ơn") -> trả tools: [], KHÔNG gọi lại.`
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message và ghi vào "thinking": (1) Khách mới hỏi/thiếu thông tin/hỏi đổi chưa có giá trị mới/hỏi lại đơn cũ -> tools: []; (2) Đơn đã trùng last_sent_message và khách không đổi/hủy gì (mọi ngôn ngữ Việt/Anh/teencode/emoji, kể cả "oke chốt vậy nhé", "ok deal", "oke em", "cảm ơn") -> tools: []; (3) Chỉ gọi khi chốt đủ thông tin mới, đổi giá trị cụ thể ([CẬP NHẬT]), hoặc xác nhận hủy hẳn ([HỦY]).`
 }
 
 /** Kiểm tra một đối tượng `storage` có đủ 3 endpoint đọc/ghi/xoá hợp lệ hay không */
@@ -159,30 +166,17 @@ function findShorttimeStorageInStores(
   return undefined
 }
 
-/** Dựng cấu hình kho nhớ chống gửi trùng khớp chính xác `<workflow>_<tool>` của trợ lý */
-function buildAntiDupMemoryStore(params: {
-  composite_tool_name: string
-  storage: IMemoryStorageConfig
-}): IMemoryStoreConfig {
-  return {
-    is_active: true,
-    name: ANTI_DUP_MEMORY_STORE_NAME,
-    scope: 'client',
-    storage: cloneDeep(params.storage),
-    max_items: ANTI_DUP_MEMORY_MAX_ITEMS,
-    max_length: ANTI_DUP_MEMORY_MAX_LENGTH,
-    as_tool: {
-      is_active: true,
-      name: ANTI_DUP_MEMORY_TOOL_NAME,
-      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG vào nhóm/hội thoại ở các lượt TRƯỚC — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: (1) Nếu khách mới hỏi ý định đổi ('đổi lại thời gian đc kh?', 'muốn đổi lịch') mà CHƯA cung cấp giá trị mới cụ thể -> KHÔNG gọi ${params.composite_tool_name}; (2) Nếu đơn hàng/lịch hẹn hiện tại TRÙNG với last_sent_message đã ghi ở đây và tin nhắn MỚI NHẤT của khách không có thông tin mới cụ thể (kể cả 'oke chốt vậy nhé', 'chốt nhé', 'oke', 'oke em', 'ok', 'vâng', 'cảm ơn') -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${params.composite_tool_name} nữa. CHỈ gọi ${params.composite_tool_name} khi có đơn mới đủ thông tin hoặc khách đã nêu rõ giá trị thay đổi cụ thể (giờ mới, ngày mới, số người mới, SĐT mới, món mới).`,
-      targets: ['classify', 'responder'],
-      keys: ['last_sent_message', 'last_sent_message_id'],
-    },
-    writers: [
+/** Tạo cặp quy tắc ghi `writers` (nội dung + message_id) cho danh sách tên tool ghép `<workflow>_<tool>` */
+function buildWritersForTools(
+  composite_tool_names: string[],
+): IMemoryWriterConfig[] {
+  const WRITERS: IMemoryWriterConfig[] = []
+  for (const TOOL_NAME of uniq(composite_tool_names.filter(Boolean))) {
+    WRITERS.push(
       {
         key: 'last_sent_message',
         from: 'tool_args',
-        tool: params.composite_tool_name,
+        tool: TOOL_NAME,
         path: 'message',
         mode: 'set',
         only_on_success: true,
@@ -190,22 +184,73 @@ function buildAntiDupMemoryStore(params: {
       {
         key: 'last_sent_message_id',
         from: 'tool_result',
-        tool: params.composite_tool_name,
+        tool: TOOL_NAME,
         path: 'data.message_id',
         mode: 'set',
         only_on_success: true,
       },
-    ],
+    )
+  }
+  return WRITERS
+}
+
+/** Gom tất cả tên ghép `<workflow>_<tool>` đang bật của công cụ gửi tin trong trợ lý để không bị ghi đè khi cài ở nhiều quy trình */
+function collectActiveOrgMsgCompositeNames(
+  workflows: IWorkflowConfig[],
+  target_tool_name: string,
+): string[] {
+  const FOUND_NAMES: string[] = []
+  for (const WF_ENTRY of workflows) {
+    if (WF_ENTRY.is_active === false || !isArray(WF_ENTRY.tools)) continue
+    for (const TOOL_ENTRY of WF_ENTRY.tools) {
+      if (TOOL_ENTRY.is_active === false) continue
+      const IS_SAME_TOOL =
+        TOOL_ENTRY.name === target_tool_name ||
+        TOOL_ENTRY.request?.url === TOOL_SEND_MESSAGE_ENDPOINT
+      if (!IS_SAME_TOOL) continue
+      const COMPOSITE = WF_ENTRY.name
+        ? `${WF_ENTRY.name}_${TOOL_ENTRY.name}`
+        : TOOL_ENTRY.name
+      FOUND_NAMES.push(COMPOSITE)
+    }
+  }
+  return uniq(FOUND_NAMES)
+}
+
+/** Dựng cấu hình kho nhớ chống gửi trùng (TTL 30 phút) hỗ trợ 1 hoặc nhiều quy trình cùng dùng công cụ này */
+function buildAntiDupMemoryStore(params: {
+  composite_tool_names: string[]
+  storage: IMemoryStorageConfig
+}): IMemoryStoreConfig {
+  const CLEAN_NAMES = uniq(params.composite_tool_names.filter(Boolean))
+  const TOOLS_LABEL = CLEAN_NAMES.join(' / ') || 'send_org_msg'
+  return {
+    is_active: true,
+    name: ANTI_DUP_MEMORY_STORE_NAME,
+    scope: 'client',
+    ttl: ANTI_DUP_MEMORY_TTL_MS,
+    storage: cloneDeep(params.storage),
+    max_items: ANTI_DUP_MEMORY_MAX_ITEMS,
+    max_length: ANTI_DUP_MEMORY_MAX_LENGTH,
+    as_tool: {
+      is_active: true,
+      name: ANTI_DUP_MEMORY_TOOL_NAME,
+      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG ở các lượt TRƯỚC (tự hết hạn sau 30 phút) — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: (1) Khách mới hỏi, thiếu thông tin bắt buộc, hỏi ý định đổi ('đổi giờ đc kh?') chưa nói giá trị mới, hỏi chính sách hủy, hoặc hỏi lại/thắc mắc tiện ích kèm số đơn cũ -> KHÔNG gọi ${TOOLS_LABEL}; (2) Đơn trùng last_sent_message và tin nhắn MỚI NHẤT không đổi/hủy cụ thể (mọi ngôn ngữ Việt/Anh/teencode/emoji, kể cả 'oke chốt vậy nhé', 'chốt nhé', 'ok deal', 'confirmed', 'oke em', 'cảm ơn', '👍') -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${TOOLS_LABEL}; (3) CHỈ gọi ${TOOLS_LABEL} khi có đơn mới đủ thông tin, khách nêu rõ giá trị thay đổi cụ thể ([CẬP NHẬT]), hoặc xác nhận hủy hẳn đơn đã chốt ([HỦY]).`,
+      targets: ['classify', 'responder'],
+      keys: ['last_sent_message', 'last_sent_message_id'],
+    },
+    writers: buildWritersForTools(CLEAN_NAMES),
   }
 }
 
 /**
  * Gộp kho nhớ chống gửi trùng vào `ai_agent_memory` hiện có của trợ lý mà không ảnh hưởng
- * các kho nhớ khác (như `profile`, `product`).
+ * các kho nhớ khác (như `profile`, `product`) và vẫn giữ theo dõi cho các quy trình khác cùng cài công cụ này.
  */
 function buildNextAgentMemory(params: {
   existing_memory?: IMemoryConfig
   composite_tool_name: string
+  active_composite_tool_names: string[]
   is_enabled: boolean
   resolved_storage: IMemoryStorageConfig
 }): IMemoryConfig | undefined {
@@ -218,12 +263,35 @@ function buildNextAgentMemory(params: {
   const EXISTING_INDEX = STORES_CLONE.findIndex(
     store_entry => store_entry.name === ANTI_DUP_MEMORY_STORE_NAME,
   )
+  const EXISTING_STORE =
+    EXISTING_INDEX >= 0 ? STORES_CLONE[EXISTING_INDEX] : undefined
+  const ACTIVE_SET = new Set(params.active_composite_tool_names)
+
+  // Giữ lại các tool nguồn khác đã bật trong kho nhớ và vẫn còn tồn tại trên trợ lý
+  const OTHER_TRACKED_TOOLS = uniq(
+    (EXISTING_STORE?.writers || [])
+      .map(writer_entry => writer_entry.tool)
+      .filter(
+        tool_name =>
+          tool_name !== params.composite_tool_name &&
+          (!ACTIVE_SET.size || ACTIVE_SET.has(tool_name)),
+      ),
+  )
 
   if (!params.is_enabled) {
     if (EXISTING_INDEX < 0) return undefined
-    STORES_CLONE[EXISTING_INDEX] = {
-      ...STORES_CLONE[EXISTING_INDEX],
-      is_active: false,
+    if (OTHER_TRACKED_TOOLS.length) {
+      STORES_CLONE[EXISTING_INDEX] = buildAntiDupMemoryStore({
+        composite_tool_names: OTHER_TRACKED_TOOLS,
+        storage: hasValidMemoryStorage(EXISTING_STORE?.storage)
+          ? EXISTING_STORE.storage
+          : params.resolved_storage,
+      })
+    } else {
+      STORES_CLONE[EXISTING_INDEX] = {
+        ...STORES_CLONE[EXISTING_INDEX],
+        is_active: false,
+      }
     }
     return {
       ...BASE_MEMORY,
@@ -231,8 +299,12 @@ function buildNextAgentMemory(params: {
     }
   }
 
+  const NEXT_TRACKED_TOOLS = uniq([
+    ...OTHER_TRACKED_TOOLS,
+    params.composite_tool_name,
+  ])
   const MANAGED_STORE = buildAntiDupMemoryStore({
-    composite_tool_name: params.composite_tool_name,
+    composite_tool_names: NEXT_TRACKED_TOOLS,
     storage: params.resolved_storage,
   })
   if (EXISTING_INDEX >= 0) STORES_CLONE[EXISTING_INDEX] = MANAGED_STORE
@@ -624,11 +696,21 @@ export function useSendOrgMessage() {
     const EXISTING_MESSAGE_PROP = (
       BASE_TOOL.params?.properties as Record<string, unknown> | undefined
     )?.message as Record<string, unknown> | undefined
+    const EXISTING_MSG_DESC =
+      typeof EXISTING_MESSAGE_PROP?.description === 'string'
+        ? EXISTING_MESSAGE_PROP.description.trim()
+        : ''
+    const SHOULD_UPGRADE_MSG_DESC =
+      !EXISTING_MSG_DESC ||
+      LEGACY_MESSAGE_DESCRIPTIONS.includes(EXISTING_MSG_DESC)
 
-    const MESSAGE_SCHEMA = EXISTING_MESSAGE_PROP || {
-      type: 'string',
-      description: DEFAULT_MESSAGE_DESCRIPTION,
-    }
+    const MESSAGE_SCHEMA = SHOULD_UPGRADE_MSG_DESC
+      ? {
+          ...(EXISTING_MESSAGE_PROP || {}),
+          type: 'string',
+          description: DEFAULT_MESSAGE_DESCRIPTION,
+        }
+      : EXISTING_MESSAGE_PROP
 
     const CLEAN_BASE_DESC = stripManagedDescriptionBlocks(
       BASE_TOOL.description || '',
@@ -1324,6 +1406,7 @@ export function useSendOrgMessage() {
         const DEMO_MEMORY = buildNextAgentMemory({
           existing_memory: agent_setting.value?.ai_agent_memory,
           composite_tool_name: DEMO_COMPOSITE,
+          active_composite_tool_names: [DEMO_COMPOSITE],
           is_enabled: enable_anti_duplicate_memory.value,
           resolved_storage: DEFAULT_SHORTTIME_MEMORY_STORAGE,
         })
@@ -1452,9 +1535,14 @@ export function useSendOrgMessage() {
         }
       }
 
+      const ACTIVE_COMPOSITE_NAMES = collectActiveOrgMsgCompositeNames(
+        WORKFLOWS_CLONE,
+        TARGET_TOOL_NAME,
+      )
       const NEXT_AGENT_MEMORY = buildNextAgentMemory({
         existing_memory: FRESH_AGENT?.ai_agent_memory,
         composite_tool_name: COMPOSITE_TOOL_NAME,
+        active_composite_tool_names: ACTIVE_COMPOSITE_NAMES,
         is_enabled: enable_anti_duplicate_memory.value,
         resolved_storage: resolved_memory_storage,
       })
