@@ -115,6 +115,7 @@ export async function readConversations(params: {
   display_style: ConversationDisplayStyle
   search_keyword?: string
   skip?: number
+  after?: unknown[]
   limit?: number
 }): Promise<IReadConversationResult> {
   const REQUEST_BODY: Record<string, unknown> = {
@@ -126,6 +127,7 @@ export async function readConversations(params: {
   }
   const TRIMMED_SEARCH = params.search_keyword?.trim()
   if (TRIMMED_SEARCH) REQUEST_BODY.search = TRIMMED_SEARCH
+  if (params.after?.length) REQUEST_BODY.after = params.after
 
   return retionRequest<IReadConversationResult>({
     url: `${RETION_HOSTS.N4_SERVICE}/app/conversation/read_conversation`,

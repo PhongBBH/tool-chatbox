@@ -469,6 +469,10 @@ export function useSendOrgMessage() {
   // Trạng thái tải dữ liệu
   const is_initializing = ref(true)
   const is_loading_conversations = ref(false)
+  const is_loading_more_conversations = ref(false)
+  const has_more_conversations = ref(false)
+  const conversation_next_after = ref<unknown[] | undefined>(undefined)
+  let conversation_request_seq = 0
   const is_loading_page_token = ref(false)
   const is_saving = ref(false)
   const is_syncing_token = ref(false)
@@ -975,19 +979,40 @@ export function useSendOrgMessage() {
     })
   }
 
-  /** Tải danh sách hội thoại / nhóm cho trang đang chọn */
-  async function loadConversationsForSelectedPage(): Promise<void> {
+  /** Tải danh sách hội thoại / nhóm cho trang đang chọn (hỗ trợ tải thêm phân trang ES `after`) */
+  async function loadConversationsForSelectedPage(
+    load_more = false,
+  ): Promise<void> {
     if (!selected_page_id.value) {
       conversation_records.value = []
+      conversation_next_after.value = undefined
+      has_more_conversations.value = false
       return
     }
 
-    is_loading_conversations.value = true
+    if (
+      load_more &&
+      (!has_more_conversations.value ||
+        is_loading_more_conversations.value ||
+        is_loading_conversations.value)
+    )
+      return
+
+    const CURRENT_SEQ = (conversation_request_seq += 1)
+    if (load_more) {
+      is_loading_more_conversations.value = true
+    } else {
+      is_loading_conversations.value = true
+      conversation_next_after.value = undefined
+      has_more_conversations.value = false
+    }
+
     try {
       if (session_state.value.is_demo_mode) {
         await new Promise(resolve =>
           window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
         )
+        if (CURRENT_SEQ !== conversation_request_seq) return
         const BASE_LIST =
           DEMO_CONVERSATIONS_BY_PAGE[selected_page_id.value] || []
         const NORM_SEARCH = normalizeVietnameseSearch(
@@ -1009,6 +1034,7 @@ export function useSendOrgMessage() {
             `${conv_entry.client_name || ''} ${conv_entry.fb_client_id}`,
           ).includes(NORM_SEARCH)
         })
+        has_more_conversations.value = false
         enrichSelectedTargetsFromConversations()
         return
       }
@@ -1017,28 +1043,58 @@ export function useSendOrgMessage() {
         target_page_id: selected_page_id.value,
         display_style: conversation_filter_style.value,
         search_keyword: conversation_search_keyword.value,
+        skip: load_more ? conversation_records.value.length : 0,
+        after: load_more ? conversation_next_after.value : undefined,
         limit: CONVERSATION_PAGE_LIMIT,
       })
+
+      // Bỏ qua kết quả cũ nếu người dùng đã gõ từ khoá mới hoặc đổi bộ lọc nhanh hơn
+      if (CURRENT_SEQ !== conversation_request_seq) return
 
       const RAW_ROWS: IConversationRecord[] = isArray(RESULT?.result)
         ? RESULT.result
         : values(RESULT?.conversation || {})
 
-      conversation_records.value = orderBy(
-        uniqBy(RAW_ROWS, 'fb_client_id'),
-        ['last_message_time'],
-        ['desc'],
-      )
+      const MERGED_ROWS = load_more
+        ? uniqBy([...conversation_records.value, ...RAW_ROWS], 'fb_client_id')
+        : orderBy(
+            uniqBy(RAW_ROWS, 'fb_client_id'),
+            ['last_message_time'],
+            ['desc'],
+          )
+
+      conversation_records.value = MERGED_ROWS
+      conversation_next_after.value =
+        isArray(RESULT?.after) && RESULT.after.length ? RESULT.after : undefined
+
+      if (RAW_ROWS.length < CONVERSATION_PAGE_LIMIT) {
+        has_more_conversations.value = false
+      } else if (typeof RESULT?.count === 'number') {
+        has_more_conversations.value = MERGED_ROWS.length < RESULT.count
+      } else {
+        has_more_conversations.value = Boolean(conversation_next_after.value)
+      }
+
       enrichSelectedTargetsFromConversations()
     } catch (e) {
-      conversation_records.value = []
+      if (CURRENT_SEQ !== conversation_request_seq) return
+      if (!load_more) conversation_records.value = []
+      has_more_conversations.value = false
       showToast(
         e instanceof Error ? e.message : 'Không thể tải danh sách hội thoại',
         'error',
       )
     } finally {
-      is_loading_conversations.value = false
+      if (CURRENT_SEQ === conversation_request_seq) {
+        is_loading_conversations.value = false
+        is_loading_more_conversations.value = false
+      }
     }
+  }
+
+  /** Tải thêm trang hội thoại / nhóm tiếp theo (dùng khi trang có trên 50 nhóm) */
+  async function loadMoreConversations(): Promise<void> {
+    await loadConversationsForSelectedPage(true)
   }
 
   /** Tải `update_token` của trang đích đang chọn */
@@ -1655,6 +1711,8 @@ export function useSendOrgMessage() {
     // Trạng thái tải
     is_initializing,
     is_loading_conversations,
+    is_loading_more_conversations,
+    has_more_conversations,
     is_loading_page_token,
     is_saving,
     is_syncing_token,
@@ -1712,6 +1770,7 @@ export function useSendOrgMessage() {
     initialize,
     selectTargetPage,
     loadConversationsForSelectedPage,
+    loadMoreConversations,
     toggleConversationTarget,
     isConversationSelected,
     addManualTarget,

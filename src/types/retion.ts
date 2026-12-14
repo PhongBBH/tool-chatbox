@@ -131,6 +131,8 @@ export interface IReadConversationResult {
   conversation?: Record<string, IConversationRecord>
   /** Danh sách hội thoại dạng mảng (tuỳ phiên bản endpoint) */
   result?: IConversationRecord[]
+  /** Con trỏ phân trang `search_after` của Elasticsearch v2 cho lượt tải tiếp theo */
+  after?: unknown[]
   /** Tổng số hội thoại khớp bộ lọc */
   count?: number
 }

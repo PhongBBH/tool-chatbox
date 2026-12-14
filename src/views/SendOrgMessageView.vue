@@ -25,7 +25,7 @@ import {
   Users,
   X,
 } from 'lucide-vue-next'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useSession } from '@/app/session'
 import PlatformIcon from '@/components/PlatformIcon.vue'
 import { useSendOrgMessage } from '@/composables/use_send_org_message'
@@ -37,6 +37,7 @@ const { session_state, frame_state, setLocale } = useSession()
 const { t } = useI18n()
 
 const SAVE_FLASH_DURATION_MS = 2_200
+const SEARCH_DEBOUNCE_MS = 350
 const SKELETON_CONVERSATION_ROWS = [1, 2, 3, 4]
 /** Các nền tảng hỗ trợ gửi tin vào nhóm nội bộ được ưu tiên đưa lên đầu danh sách Bước 1 */
 const GROUP_CAPABLE_PLATFORMS = new Set(['ZALO_PERSONAL', 'CHATWORK'])
@@ -54,6 +55,8 @@ const is_dev_json_open = ref(false)
 const is_save_success_flash = ref(false)
 const failed_avatar_urls = ref<Record<string, boolean>>({})
 let save_flash_timer: number | undefined
+let conv_search_debounce_timer: number | undefined
+let skip_next_conv_search_watch = false
 
 /** Bảng màu nền dịu dùng cho avatar chữ cái khi trang/nhóm chưa có ảnh đại diện */
 const AVATAR_TINT_CLASSES = [
@@ -321,6 +324,37 @@ async function handleSelectTargetPage(next_page_id: string): Promise<void> {
   await STORE.selectTargetPage(next_page_id)
 }
 
+/** Thực thi tìm kiếm hội thoại ngay lập tức (khi nhấn Enter hoặc xoá từ khoá) */
+async function submitConversationSearchImmediate(): Promise<void> {
+  if (conv_search_debounce_timer) window.clearTimeout(conv_search_debounce_timer)
+  await STORE.loadConversationsForSelectedPage()
+}
+
+/** Xoá nhanh từ khoá tìm kiếm hội thoại và tải lại danh sách mặc định ngay */
+async function clearConversationSearch(): Promise<void> {
+  if (conv_search_debounce_timer) window.clearTimeout(conv_search_debounce_timer)
+  skip_next_conv_search_watch = true
+  STORE.conversation_search_keyword.value = ''
+  await STORE.loadConversationsForSelectedPage()
+}
+
+// Tự động tìm kiếm nhóm / hội thoại sau 350ms khi người dùng ngừng gõ (không cần bấm Enter)
+watch(
+  () => STORE.conversation_search_keyword.value,
+  () => {
+    if (skip_next_conv_search_watch) {
+      skip_next_conv_search_watch = false
+      return
+    }
+    if (!STORE.selected_page_id.value || STORE.is_initializing.value) return
+    if (conv_search_debounce_timer)
+      window.clearTimeout(conv_search_debounce_timer)
+    conv_search_debounce_timer = window.setTimeout(() => {
+      void STORE.loadConversationsForSelectedPage()
+    }, SEARCH_DEBOUNCE_MS)
+  },
+)
+
 /** Đổi tab lọc hội thoại và tải lại danh sách */
 async function changeConversationFilter(next_style: ConversationDisplayStyle) {
   if (STORE.conversation_filter_style.value === next_style) return
@@ -362,6 +396,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', handleDocumentMouseDown)
   if (save_flash_timer) window.clearTimeout(save_flash_timer)
+  if (conv_search_debounce_timer)
+    window.clearTimeout(conv_search_debounce_timer)
 })
 </script>
 
@@ -1131,7 +1167,7 @@ onBeforeUnmount(() => {
 
             <form
               class="relative min-w-[180px] flex-1"
-              @submit.prevent="STORE.loadConversationsForSelectedPage()"
+              @submit.prevent="submitConversationSearchImmediate()"
             >
               <Search
                 class="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
@@ -1140,8 +1176,16 @@ onBeforeUnmount(() => {
                 v-model="STORE.conversation_search_keyword.value"
                 type="text"
                 :placeholder="t('conv_search_placeholder')"
-                class="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-1.5 pl-8 pr-3 text-xs text-slate-800 placeholder:text-slate-400 transition focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                class="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-1.5 pl-8 pr-8 text-xs text-slate-800 placeholder:text-slate-400 transition focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15"
               />
+              <button
+                v-if="STORE.conversation_search_keyword.value"
+                type="button"
+                class="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                @click="clearConversationSearch()"
+              >
+                <X class="h-3.5 w-3.5" />
+              </button>
             </form>
 
             <button
@@ -1190,103 +1234,128 @@ onBeforeUnmount(() => {
               {{ t('conv_empty') }}
             </div>
 
-            <button
-              v-for="conv_entry in STORE.conversation_records.value"
-              v-else
-              :key="conv_entry.fb_client_id"
-              type="button"
-              class="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition"
-              :class="
-                STORE.isConversationSelected(conv_entry.fb_client_id)
-                  ? 'bg-blue-50/70'
-                  : STORE.IS_TARGET_LIMIT_REACHED.value
-                    ? 'cursor-not-allowed bg-white opacity-45'
-                    : 'bg-white hover:bg-slate-50/80'
-              "
-              @click="STORE.toggleConversationTarget(conv_entry)"
-            >
-              <div class="flex min-w-0 items-center gap-2.5">
-                <span
-                  class="flex h-4 w-4 shrink-0 items-center justify-center rounded-md border transition"
-                  :class="
-                    STORE.isConversationSelected(conv_entry.fb_client_id)
-                      ? 'border-blue-600 bg-blue-600 text-white'
-                      : 'border-slate-300 bg-white'
-                  "
-                >
-                  <Check
-                    v-if="STORE.isConversationSelected(conv_entry.fb_client_id)"
-                    class="h-3 w-3"
-                  />
-                </span>
-
-                <img
-                  v-if="canShowAvatar(conv_entry.client_avatar)"
-                  :src="conv_entry.client_avatar"
-                  :alt="conv_entry.client_name || conv_entry.fb_client_id"
-                  class="h-8 w-8 shrink-0 rounded-full border border-slate-200/70 object-cover"
-                  @error="markAvatarFailed(conv_entry.client_avatar)"
-                />
-                <span
-                  v-else
-                  class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
-                  :class="getAvatarTintClass(conv_entry.fb_client_id)"
-                >
-                  {{
-                    getMonogram(
-                      conv_entry.client_name ||
-                        conv_entry.client_origin_name ||
-                        conv_entry.fb_client_id,
-                    )
-                  }}
-                </span>
-
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <span class="truncate text-xs font-semibold text-slate-900">
-                      {{
-                        conv_entry.client_name ||
-                        conv_entry.client_origin_name ||
-                        conv_entry.fb_client_id
-                      }}
-                    </span>
-                    <span
-                      class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-                      :class="
-                        conv_entry.is_group
-                          ? 'bg-sky-100/80 text-sky-700'
-                          : 'bg-slate-100 text-slate-600'
-                      "
-                    >
-                      {{
-                        conv_entry.is_group
-                          ? t('conv_badge_group')
-                          : t('conv_badge_direct')
-                      }}
-                    </span>
-                  </div>
-                  <p
-                    v-if="conv_entry.last_message"
-                    class="mt-0.5 truncate text-[11px] text-slate-500"
-                  >
-                    {{ conv_entry.last_message }}
-                  </p>
-                  <p
-                    v-if="frame_state.dev_mode"
-                    class="mt-0.5 font-mono text-[10px] text-slate-400"
-                  >
-                    client_id: {{ conv_entry.fb_client_id }}
-                  </p>
-                </div>
-              </div>
-
-              <span
-                v-if="conv_entry.last_message_time"
-                class="shrink-0 text-[11px] tabular-nums text-slate-400"
+            <template v-else>
+              <button
+                v-for="conv_entry in STORE.conversation_records.value"
+                :key="conv_entry.fb_client_id"
+                type="button"
+                class="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition"
+                :class="
+                  STORE.isConversationSelected(conv_entry.fb_client_id)
+                    ? 'bg-blue-50/70'
+                    : STORE.IS_TARGET_LIMIT_REACHED.value
+                      ? 'cursor-not-allowed bg-white opacity-45'
+                      : 'bg-white hover:bg-slate-50/80'
+                "
+                @click="STORE.toggleConversationTarget(conv_entry)"
               >
-                {{ formatRelativeTime(conv_entry.last_message_time) }}
-              </span>
-            </button>
+                <div class="flex min-w-0 items-center gap-2.5">
+                  <span
+                    class="flex h-4 w-4 shrink-0 items-center justify-center rounded-md border transition"
+                    :class="
+                      STORE.isConversationSelected(conv_entry.fb_client_id)
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-300 bg-white'
+                    "
+                  >
+                    <Check
+                      v-if="STORE.isConversationSelected(conv_entry.fb_client_id)"
+                      class="h-3 w-3"
+                    />
+                  </span>
+
+                  <img
+                    v-if="canShowAvatar(conv_entry.client_avatar)"
+                    :src="conv_entry.client_avatar"
+                    :alt="conv_entry.client_name || conv_entry.fb_client_id"
+                    class="h-8 w-8 shrink-0 rounded-full border border-slate-200/70 object-cover"
+                    @error="markAvatarFailed(conv_entry.client_avatar)"
+                  />
+                  <span
+                    v-else
+                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold"
+                    :class="getAvatarTintClass(conv_entry.fb_client_id)"
+                  >
+                    {{
+                      getMonogram(
+                        conv_entry.client_name ||
+                          conv_entry.client_origin_name ||
+                          conv_entry.fb_client_id,
+                      )
+                    }}
+                  </span>
+
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="truncate text-xs font-semibold text-slate-900">
+                        {{
+                          conv_entry.client_name ||
+                          conv_entry.client_origin_name ||
+                          conv_entry.fb_client_id
+                        }}
+                      </span>
+                      <span
+                        class="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                        :class="
+                          conv_entry.is_group
+                            ? 'bg-sky-100/80 text-sky-700'
+                            : 'bg-slate-100 text-slate-600'
+                        "
+                      >
+                        {{
+                          conv_entry.is_group
+                            ? t('conv_badge_group')
+                            : t('conv_badge_direct')
+                        }}
+                      </span>
+                    </div>
+                    <p
+                      v-if="conv_entry.last_message"
+                      class="mt-0.5 truncate text-[11px] text-slate-500"
+                    >
+                      {{ conv_entry.last_message }}
+                    </p>
+                    <p
+                      v-if="frame_state.dev_mode"
+                      class="mt-0.5 font-mono text-[10px] text-slate-400"
+                    >
+                      client_id: {{ conv_entry.fb_client_id }}
+                    </p>
+                  </div>
+                </div>
+
+                <span
+                  v-if="conv_entry.last_message_time"
+                  class="shrink-0 text-[11px] tabular-nums text-slate-400"
+                >
+                  {{ formatRelativeTime(conv_entry.last_message_time) }}
+                </span>
+              </button>
+
+              <!-- Nút tải thêm nhóm / hội thoại khi trang có trên 50 hội thoại -->
+              <div
+                v-if="STORE.has_more_conversations.value"
+                class="bg-slate-50/70 p-2 text-center"
+              >
+                <button
+                  type="button"
+                  :disabled="STORE.is_loading_more_conversations.value"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:text-blue-700 disabled:opacity-50"
+                  @click="STORE.loadMoreConversations()"
+                >
+                  <Loader2
+                    v-if="STORE.is_loading_more_conversations.value"
+                    class="h-3.5 w-3.5 animate-spin text-blue-600"
+                  />
+                  <ChevronDown v-else class="h-3.5 w-3.5" />
+                  {{
+                    STORE.is_loading_more_conversations.value
+                      ? t('conv_loading_more')
+                      : t('conv_load_more')
+                  }}
+                </button>
+              </div>
+            </template>
           </div>
 
           <!-- Thêm nhanh bằng ID thủ công (thu gọn mặc định) -->
