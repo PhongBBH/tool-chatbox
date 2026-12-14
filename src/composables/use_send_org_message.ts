@@ -121,9 +121,9 @@ function stripManagedDescriptionBlocks(raw_description: string): string {
     .trim()
 }
 
-/** Tạo dòng mô tả chống gửi trùng gắn vào `tool.description` để ưu tiên cao hơn luật chung */
+/** Tạo dòng mô tả chống gửi trùng gắn vào `tool.description` dựa trên trạng thái thật của Bộ nhớ */
 function buildAntiDupDescriptionLine(): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} Đọc trước dữ liệu nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại: nếu đơn hàng/lịch hẹn hiện tại TRÙNG last_sent_message hoặc tin nhắn MỚI NHẤT của khách chỉ là đáp ngắn/xác nhận lại/cảm ơn ("oke", "ok", "oke em", "oke nhé", "ok ạ", "vâng", "dạ", "cảm ơn", icon) không kèm thông tin thay đổi cụ thể -> TUYỆT ĐỐI KHÔNG gọi lại công cụ này.`
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} Kiểm tra dữ liệu nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại: (1) Nếu CHƯA có dữ liệu nhớ (hoặc đơn này chưa được gửi) và khách vừa chốt hoặc trả lời đồng ý ("oke", "oke em", "ok", "đúng rồi", "chốt") cho câu hỏi xác nhận đủ thông tin của trợ lý -> GỌI công cụ để gửi ngay; (2) Nếu ĐÃ có last_sent_message trong ${ANTI_DUP_MEMORY_TOOL_NAME} trùng nội dung đơn hiện tại và tin nhắn mới nhất của khách chỉ là đáp ngắn/cảm ơn ("oke", "oke em", "ok", "oke nhé", "vâng", "dạ", "cảm ơn", icon) không kèm thông tin thay đổi cụ thể -> TUYỆT ĐỐI KHÔNG gọi lại.`
 }
 
 /** Kiểm tra một đối tượng `storage` có đủ 3 endpoint đọc/ghi/xoá hợp lệ hay không */
@@ -169,7 +169,7 @@ function buildAntiDupMemoryStore(params: {
     as_tool: {
       is_active: true,
       name: ANTI_DUP_MEMORY_TOOL_NAME,
-      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG vào nhóm/hội thoại ở các lượt TRƯỚC — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: Nếu đơn hàng/lịch hẹn hiện tại TRÙNG với last_sent_message ở đây (ví dụ khách chỉ nhắn 'oke', 'oke em', 'ok', 'oke nhé', 'vâng', 'cảm ơn' hoặc hỏi lại thông tin cũ) -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${params.composite_tool_name} nữa. CHỈ gọi lại ${params.composite_tool_name} khi tin nhắn MỚI NHẤT của khách có thay đổi cụ thể (đổi giờ, đổi số người, đổi SĐT, đổi món) hoặc đặt một đơn mới hoàn toàn.`,
+      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG vào nhóm/hội thoại ở các lượt TRƯỚC — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: Nếu đơn hàng/lịch hẹn hiện tại TRÙNG với last_sent_message đã ghi ở đây và khách chỉ đáp ngắn ('oke', 'oke em', 'ok', 'oke nhé', 'vâng', 'cảm ơn') không đổi thông tin -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${params.composite_tool_name} nữa. Nếu đơn mới chưa có ở đây hoặc tin nhắn MỚI NHẤT của khách đổi thông tin cụ thể (đổi giờ, đổi số người, đổi SĐT, đổi món) -> gọi ${params.composite_tool_name} như bình thường.`,
       targets: ['classify', 'responder'],
       keys: ['last_sent_message', 'last_sent_message_id'],
     },
