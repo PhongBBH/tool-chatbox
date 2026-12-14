@@ -15,7 +15,6 @@ import {
   Search,
   Send,
   ShieldAlert,
-  ShieldCheck,
   Users,
   X,
 } from 'lucide-vue-next'
@@ -225,25 +224,6 @@ onMounted(() => {
               STORE.IS_SECRET_PRESENT_IN_AGENT.value
                 ? t('status_secret_ok')
                 : t('status_secret_missing')
-            }}
-          </span>
-          <span
-            v-if="
-              STORE.IS_ANTI_DUP_MEMORY_SYNCED.value ||
-              STORE.enable_anti_duplicate_memory.value
-            "
-            class="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium"
-            :class="
-              STORE.IS_ANTI_DUP_MEMORY_SYNCED.value
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-blue-200 bg-blue-50 text-blue-700'
-            "
-          >
-            <ShieldCheck class="h-3.5 w-3.5" />
-            {{
-              STORE.IS_ANTI_DUP_MEMORY_SYNCED.value
-                ? t('status_anti_dup_ok')
-                : t('status_anti_dup_pending')
             }}
           </span>
         </div>
@@ -994,26 +974,7 @@ onMounted(() => {
           </p>
         </div>
 
-        <div class="space-y-2.5">
-          <!-- Tự động bật Bộ nhớ chống gửi trùng ngay trong 1 lần bấm Lưu -->
-          <div class="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-2.5">
-            <label class="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer">
-              <input
-                v-model="STORE.enable_anti_duplicate_memory.value"
-                type="checkbox"
-                class="mt-0.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-              />
-              <div class="space-y-0.5">
-                <span class="font-semibold text-slate-900">
-                  {{ t('anti_dup_memory_label') }}
-                </span>
-                <p class="text-[11px] leading-relaxed text-slate-600">
-                  {{ t('anti_dup_memory_hint') }}
-                </p>
-              </div>
-            </label>
-          </div>
-
+        <div class="space-y-2">
           <label class="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer">
             <input
               v-model="STORE.append_client_id.value"

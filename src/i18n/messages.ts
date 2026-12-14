@@ -29,8 +29,6 @@ const VI_MESSAGES = {
     'Không tìm thấy công cụ trong cấu hình Trợ lý ảo. Hãy kiểm tra lại workflow_name và tool_name.',
   status_secret_ok: 'Khoá bí mật đã đồng bộ',
   status_secret_missing: 'Chưa có khoá bí mật',
-  status_anti_dup_ok: 'Bộ nhớ chống trùng: Đã bật',
-  status_anti_dup_pending: 'Bộ nhớ chống trùng: Tự bật khi lưu',
   status_mode_single: 'Chế độ 1 đích cố định',
   status_mode_multi: 'Chế độ nhiều đích (AI tự chọn theo quy tắc)',
 
@@ -96,12 +94,9 @@ const VI_MESSAGES = {
   quick_rule_support: 'Khi khách khiếu nại / cần nhân viên xử lý',
   quick_rule_broadcast: 'Gửi đồng loạt cùng các nhóm khác khi chốt đơn',
 
-  appendix_title: '3. Tùy chọn bổ sung (chống gửi trùng & đính kèm thông tin)',
+  appendix_title: '3. Tự động đính kèm thông tin khách (không bắt buộc)',
   appendix_desc:
-    'Tự động chống gửi lặp nhiều lần và đính kèm thông tin hội thoại thật từ RETION.',
-  anti_dup_memory_label: 'Tự động bật Bộ nhớ chống gửi trùng tin nhắn (khuyên dùng)',
-  anti_dup_memory_hint:
-    'Tự lưu nội dung đã gửi vào Bộ nhớ của trợ lý ngay khi bấm Lưu, giúp AI không gửi lặp vào nhóm khi khách chỉ đáp "oke em", "ok", "vâng", "cảm ơn"... Không cần tự cấu hình thêm ở mục Bộ nhớ hay Quy tắc kích hoạt công cụ.',
+    'Hệ thống RETION tự điền trực tiếp từ ngữ cảnh hội thoại thật — AI không cần đoán hay bịa.',
   appendix_client_id_label: 'Đính kèm User ID khách hàng ({{ctx.client_id}})',
   appendix_chat_link_label: 'Đính kèm Link hội thoại',
   appendix_chat_link_placeholder:
@@ -167,8 +162,6 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
     'Could not find this tool in agent configuration. Please check workflow_name and tool_name.',
   status_secret_ok: 'Secret key synced',
   status_secret_missing: 'Secret key missing',
-  status_anti_dup_ok: 'Anti-duplicate memory: Active',
-  status_anti_dup_pending: 'Anti-duplicate memory: Auto-enabled on save',
   status_mode_single: 'Single fixed target mode',
   status_mode_multi: 'Multi-target mode (AI picks via rules)',
 
@@ -234,12 +227,9 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   quick_rule_support: 'When customer complains / needs human help',
   quick_rule_broadcast: 'Send alongside other groups on confirmed order',
 
-  appendix_title: '3. Additional options (anti-duplicate & customer info)',
+  appendix_title: '3. Auto-append customer info (optional)',
   appendix_desc:
-    'Prevent duplicate notifications and auto-append real conversation context from RETION.',
-  anti_dup_memory_label: 'Auto-enable Anti-duplicate Memory (recommended)',
-  anti_dup_memory_hint:
-    'Automatically configures a per-customer memory store on Save so AI does not re-send to internal groups on short replies like "ok", "thanks". No manual Memory or Tool Prompt setup needed.',
+    'Filled automatically by RETION Harness from real conversation context — the AI never guesses.',
   appendix_client_id_label: 'Append customer User ID ({{ctx.client_id}})',
   appendix_chat_link_label: 'Append conversation link',
   appendix_chat_link_placeholder:

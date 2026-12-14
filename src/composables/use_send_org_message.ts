@@ -501,7 +501,6 @@ export function useSendOrgMessage() {
   const append_client_id = ref(false)
   const append_chat_link = ref(false)
   const chat_link_template = ref(DEFAULT_CHAT_LINK_TEMPLATE)
-  const enable_anti_duplicate_memory = ref(true)
 
   // Nhập thủ công client_id dự phòng
   const manual_client_id = ref('')
@@ -618,17 +617,6 @@ export function useSendOrgMessage() {
     return GROUP_FLAGS.size > 1
   })
 
-  /** Kiểm tra bộ nhớ chống gửi trùng `org_notify_sent` đã được bật sẵn trên trợ lý chưa */
-  const IS_ANTI_DUP_MEMORY_SYNCED = computed(() => {
-    const MEMORY = agent_setting.value?.ai_agent_memory
-    if (!MEMORY?.is_active || !isArray(MEMORY.stores)) return false
-    return MEMORY.stores.some(
-      store_entry =>
-        store_entry.name === ANTI_DUP_MEMORY_STORE_NAME &&
-        store_entry.is_active !== false,
-    )
-  })
-
   /** Cờ xác định công cụ đã cấu hình đầy đủ hay chưa */
   const CONFIG_STATUS = computed<
     'ready' | 'missing_secret' | 'incomplete' | 'tool_not_found'
@@ -718,9 +706,7 @@ export function useSendOrgMessage() {
       /HOẶC yêu cầu thay đổi\/bổ sung thông tin đơn đã đặt\.?/g,
       'HOẶC khách đã cung cấp RÕ GIÁ TRỊ MỚI CỤ THỂ để thay đổi đơn đã đặt (KHÔNG gọi khi khách mới hỏi "đổi đc kh?" mà chưa nói thông tin mới).',
     )
-    const ANTI_DUP_LINE = enable_anti_duplicate_memory.value
-      ? buildAntiDupDescriptionLine()
-      : ''
+    const ANTI_DUP_LINE = buildAntiDupDescriptionLine()
 
     if (IS_MULTI_TARGET_MODE.value) {
       const IS_BROADCAST = multi_target_mode.value === 'broadcast'
@@ -741,9 +727,7 @@ export function useSendOrgMessage() {
           ...TARGET_LINES,
         ].join('\n')
 
-        const BROADCAST_GUARD = enable_anti_duplicate_memory.value
-          ? ` (và CHƯA trùng ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message)`
-          : ''
+        const BROADCAST_GUARD = ` (và CHƯA trùng ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message)`
         BASE_TOOL.description = [
           ANTI_DUP_LINE,
           NORMALIZED_DESC,
@@ -1140,13 +1124,6 @@ export function useSendOrgMessage() {
       org_records.value = isArray(ORGS_RES) ? ORGS_RES : []
       harness_secrets.value = isArray(SECRETS_RES) ? SECRETS_RES : []
 
-      // Khôi phục trạng thái công tắc Bộ nhớ chống gửi trùng (mặc định BẬT nếu người dùng chưa chủ động tắt)
-      const EXISTING_ANTI_DUP_STORE = AGENT_RES?.ai_agent_memory?.stores?.find(
-        store_entry => store_entry.name === ANTI_DUP_MEMORY_STORE_NAME,
-      )
-      enable_anti_duplicate_memory.value =
-        EXISTING_ANTI_DUP_STORE?.is_active !== false
-
       const RAW_PAGES = values(PAGES_RES || {}).filter(page_entry =>
         Boolean(page_entry?.fb_page_id),
       )
@@ -1407,7 +1384,7 @@ export function useSendOrgMessage() {
           existing_memory: agent_setting.value?.ai_agent_memory,
           composite_tool_name: DEMO_COMPOSITE,
           active_composite_tool_names: [DEMO_COMPOSITE],
-          is_enabled: enable_anti_duplicate_memory.value,
+          is_enabled: true,
           resolved_storage: DEFAULT_SHORTTIME_MEMORY_STORAGE,
         })
         agent_setting.value = {
@@ -1487,16 +1464,12 @@ export function useSendOrgMessage() {
           const WF_COMPOSITE_NAME = WORKFLOW_ENTRY.name
             ? `${WORKFLOW_ENTRY.name}_${TARGET_TOOL_NAME}`
             : TARGET_TOOL_NAME
-          if (enable_anti_duplicate_memory.value) {
-            WORKFLOW_ENTRY.instruction = [
-              CLEAN_WF_INSTRUCTION,
-              buildWorkflowAntiDupLine(WF_COMPOSITE_NAME),
-            ]
-              .filter(Boolean)
-              .join('\n')
-          } else if (RAW_WF_INSTRUCTION) {
-            WORKFLOW_ENTRY.instruction = CLEAN_WF_INSTRUCTION
-          }
+          WORKFLOW_ENTRY.instruction = [
+            CLEAN_WF_INSTRUCTION,
+            buildWorkflowAntiDupLine(WF_COMPOSITE_NAME),
+          ]
+            .filter(Boolean)
+            .join('\n')
 
           is_replaced = true
           break
@@ -1509,30 +1482,28 @@ export function useSendOrgMessage() {
         return false
       }
 
-      // Bước 3: Tự động bật/cập nhật Bộ nhớ chống gửi trùng trong cùng 1 lần lưu (không đè kho nhớ khác)
+      // Bước 3: Luôn tự động bật/cập nhật Bộ nhớ chống gửi trùng trong cùng 1 lần lưu (không đè kho nhớ khác)
       const COMPOSITE_TOOL_NAME = TARGET_WF_NAME
         ? `${TARGET_WF_NAME}_${TARGET_TOOL_NAME}`
         : TARGET_TOOL_NAME
       let resolved_memory_storage: IMemoryStorageConfig =
         DEFAULT_SHORTTIME_MEMORY_STORAGE
-      if (enable_anti_duplicate_memory.value) {
-        const EXISTING_ANTI_DUP = FRESH_AGENT?.ai_agent_memory?.stores?.find(
-          store_entry => store_entry.name === ANTI_DUP_MEMORY_STORE_NAME,
+      const EXISTING_ANTI_DUP = FRESH_AGENT?.ai_agent_memory?.stores?.find(
+        store_entry => store_entry.name === ANTI_DUP_MEMORY_STORE_NAME,
+      )
+      const REUSED_STORAGE =
+        (hasValidMemoryStorage(EXISTING_ANTI_DUP?.storage)
+          ? EXISTING_ANTI_DUP?.storage
+          : undefined) ||
+        findShorttimeStorageInStores(FRESH_AGENT?.ai_agent_memory?.stores)
+      if (REUSED_STORAGE) {
+        resolved_memory_storage = REUSED_STORAGE
+      } else {
+        const DEFAULT_HARNESS_CFG = await readHarnessDefaultConfig()
+        const DEFAULT_STORAGE = findShorttimeStorageInStores(
+          DEFAULT_HARNESS_CFG?.ai_agent_memory?.stores,
         )
-        const REUSED_STORAGE =
-          (hasValidMemoryStorage(EXISTING_ANTI_DUP?.storage)
-            ? EXISTING_ANTI_DUP?.storage
-            : undefined) ||
-          findShorttimeStorageInStores(FRESH_AGENT?.ai_agent_memory?.stores)
-        if (REUSED_STORAGE) {
-          resolved_memory_storage = REUSED_STORAGE
-        } else {
-          const DEFAULT_HARNESS_CFG = await readHarnessDefaultConfig()
-          const DEFAULT_STORAGE = findShorttimeStorageInStores(
-            DEFAULT_HARNESS_CFG?.ai_agent_memory?.stores,
-          )
-          if (DEFAULT_STORAGE) resolved_memory_storage = DEFAULT_STORAGE
-        }
+        if (DEFAULT_STORAGE) resolved_memory_storage = DEFAULT_STORAGE
       }
 
       const ACTIVE_COMPOSITE_NAMES = collectActiveOrgMsgCompositeNames(
@@ -1543,7 +1514,7 @@ export function useSendOrgMessage() {
         existing_memory: FRESH_AGENT?.ai_agent_memory,
         composite_tool_name: COMPOSITE_TOOL_NAME,
         active_composite_tool_names: ACTIVE_COMPOSITE_NAMES,
-        is_enabled: enable_anti_duplicate_memory.value,
+        is_enabled: true,
         resolved_storage: resolved_memory_storage,
       })
 
@@ -1712,7 +1683,6 @@ export function useSendOrgMessage() {
     append_client_id,
     append_chat_link,
     chat_link_template,
-    enable_anti_duplicate_memory,
     manual_client_id,
     manual_client_label,
     manual_client_is_group,
@@ -1730,7 +1700,6 @@ export function useSendOrgMessage() {
     FILTERED_PAGES,
     TARGET_SECRET_NAME,
     IS_SECRET_PRESENT_IN_AGENT,
-    IS_ANTI_DUP_MEMORY_SYNCED,
     RESOLVED_TOKEN_SOURCE,
     IS_MULTI_TARGET_MODE,
     IS_TARGET_LIMIT_REACHED,
