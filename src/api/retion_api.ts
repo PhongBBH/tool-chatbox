@@ -16,8 +16,8 @@ import type {
  * Danh sách hàm gọi trực tiếp các API hiện có của RETION — không cần viết thêm Backend mới.
  */
 
-/** Số hội thoại tối đa tải mỗi lần tìm kiếm/lọc */
-export const CONVERSATION_PAGE_LIMIT = 50
+/** Số hội thoại tối đa tải mỗi lượt (nhấn "Tải thêm" sẽ tải tiếp 5 hội thoại kế tiếp) */
+export const CONVERSATION_PAGE_LIMIT = 5
 
 /** Bộ lọc kiểu hiển thị hội thoại của n4_service */
 export type ConversationDisplayStyle = 'GROUP' | 'ALL' | 'INBOX'

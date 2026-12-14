@@ -1055,6 +1055,7 @@ export function useSendOrgMessage() {
         ? RESULT.result
         : values(RESULT?.conversation || {})
 
+      const PREV_COUNT = conversation_records.value.length
       const MERGED_ROWS = load_more
         ? uniqBy([...conversation_records.value, ...RAW_ROWS], 'fb_client_id')
         : orderBy(
@@ -1067,12 +1068,17 @@ export function useSendOrgMessage() {
       conversation_next_after.value =
         isArray(RESULT?.after) && RESULT.after.length ? RESULT.after : undefined
 
-      if (RAW_ROWS.length < CONVERSATION_PAGE_LIMIT) {
+      if (
+        RAW_ROWS.length < CONVERSATION_PAGE_LIMIT ||
+        (load_more && MERGED_ROWS.length === PREV_COUNT)
+      ) {
         has_more_conversations.value = false
       } else if (typeof RESULT?.count === 'number') {
         has_more_conversations.value = MERGED_ROWS.length < RESULT.count
       } else {
-        has_more_conversations.value = Boolean(conversation_next_after.value)
+        has_more_conversations.value =
+          Boolean(conversation_next_after.value) ||
+          RAW_ROWS.length >= CONVERSATION_PAGE_LIMIT
       }
 
       enrichSelectedTargetsFromConversations()
