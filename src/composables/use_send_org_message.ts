@@ -123,12 +123,12 @@ function stripManagedDescriptionBlocks(raw_description: string): string {
 
 /** Tạo dòng mô tả chống gửi trùng đặt ở ĐẦU `tool.description` để ép model `reasoning_effort: none` đối chiếu bộ nhớ ngay trong `thinking` */
 function buildAntiDupDescriptionLine(): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message trùng thông tin đơn hiện tại VÀ tin nhắn MỚI NHẤT của khách không thay đổi thông tin cụ thể nào (chỉ nhắn "oke", "oke em", "ok", "oke nhé", "vâng", "dạ", "cảm ơn", icon) -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: [] (TUYỆT ĐỐI KHÔNG gọi lại); (2) Nếu CHƯA có trong ${ANTI_DUP_MEMORY_TOOL_NAME} (hoặc khách đổi/bổ sung thông tin mới) và khách vừa chốt hoặc trả lời đồng ý xác nhận đủ thông tin -> gọi công cụ để gửi.`
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message khớp nội dung đơn hiện tại VÀ tin nhắn MỚI NHẤT của khách KHÔNG nêu thêm/đổi thông tin cụ thể nào (kể cả khi khách dùng chữ "chốt" như "oke chốt vậy nhé", "chốt nhé", "chốt vậy đi", "ok chốt", "vậy nhé", "oke", "oke em", "ok", "vâng", "dạ", "cảm ơn", icon) -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: [] (TUYỆT ĐỐI KHÔNG gọi lại); (2) CHỈ gọi công cụ khi đơn chưa có trong ${ANTI_DUP_MEMORY_TOOL_NAME} hoặc tin nhắn MỚI NHẤT có thông tin mới/thay đổi cụ thể (giờ, ngày, số người, SĐT, món).`
 }
 
 /** Tạo dòng nhắc đối chiếu bộ nhớ gắn vào `workflow.instruction` để đồng bộ với mô tả tool */
 function buildWorkflowAntiDupLine(composite_tool_name: string): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message ở đầu hội thoại và ghi kết quả đối chiếu vào "thinking": nếu đơn đã gửi trùng nội dung mà tin nhắn MỚI NHẤT của khách chỉ là đáp ngắn ("oke", "oke em", "ok", "vâng", "cảm ơn") không đổi thông tin -> trả tools: [], KHÔNG gọi lại.`
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message ở đầu hội thoại và ghi kết quả đối chiếu vào "thinking": nếu đơn đã gửi trùng nội dung mà tin nhắn MỚI NHẤT của khách không có thông tin mới/thay đổi cụ thể (kể cả câu có chữ "chốt" như "oke chốt vậy nhé", "chốt nhé", "oke em", "ok", "cảm ơn") -> trả tools: [], KHÔNG gọi lại.`
 }
 
 /** Kiểm tra một đối tượng `storage` có đủ 3 endpoint đọc/ghi/xoá hợp lệ hay không */
@@ -174,7 +174,7 @@ function buildAntiDupMemoryStore(params: {
     as_tool: {
       is_active: true,
       name: ANTI_DUP_MEMORY_TOOL_NAME,
-      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG vào nhóm/hội thoại ở các lượt TRƯỚC — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: Nếu đơn hàng/lịch hẹn hiện tại TRÙNG với last_sent_message đã ghi ở đây và khách chỉ đáp ngắn ('oke', 'oke em', 'ok', 'oke nhé', 'vâng', 'cảm ơn') không đổi thông tin -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${params.composite_tool_name} nữa. Nếu đơn mới chưa có ở đây hoặc tin nhắn MỚI NHẤT của khách đổi thông tin cụ thể (đổi giờ, đổi số người, đổi SĐT, đổi món) -> gọi ${params.composite_tool_name} như bình thường.`,
+      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG vào nhóm/hội thoại ở các lượt TRƯỚC — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: Nếu đơn hàng/lịch hẹn hiện tại TRÙNG với last_sent_message đã ghi ở đây và tin nhắn MỚI NHẤT của khách không có thông tin mới/thay đổi cụ thể (kể cả câu có chữ 'chốt' như 'oke chốt vậy nhé', 'chốt nhé', 'chốt vậy đi', 'oke', 'oke em', 'ok', 'vâng', 'cảm ơn') -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${params.composite_tool_name} nữa. Nếu đơn mới chưa có ở đây hoặc tin nhắn MỚI NHẤT của khách đổi thông tin cụ thể (đổi giờ, đổi số người, đổi SĐT, đổi món) -> gọi ${params.composite_tool_name} như bình thường.`,
       targets: ['classify', 'responder'],
       keys: ['last_sent_message', 'last_sent_message_id'],
     },
