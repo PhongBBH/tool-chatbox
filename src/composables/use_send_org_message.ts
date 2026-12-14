@@ -121,9 +121,14 @@ function stripManagedDescriptionBlocks(raw_description: string): string {
     .trim()
 }
 
-/** Tạo dòng mô tả chống gửi trùng gắn vào `tool.description` dựa trên trạng thái thật của Bộ nhớ */
+/** Tạo dòng mô tả chống gửi trùng đặt ở ĐẦU `tool.description` để ép model `reasoning_effort: none` đối chiếu bộ nhớ ngay trong `thinking` */
 function buildAntiDupDescriptionLine(): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} Kiểm tra dữ liệu nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại: (1) Nếu CHƯA có dữ liệu nhớ (hoặc đơn này chưa được gửi) và khách vừa chốt hoặc trả lời đồng ý ("oke", "oke em", "ok", "đúng rồi", "chốt") cho câu hỏi xác nhận đủ thông tin của trợ lý -> GỌI công cụ để gửi ngay; (2) Nếu ĐÃ có last_sent_message trong ${ANTI_DUP_MEMORY_TOOL_NAME} trùng nội dung đơn hiện tại và tin nhắn mới nhất của khách chỉ là đáp ngắn/cảm ơn ("oke", "oke em", "ok", "oke nhé", "vâng", "dạ", "cảm ơn", icon) không kèm thông tin thay đổi cụ thể -> TUYỆT ĐỐI KHÔNG gọi lại.`
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message trùng thông tin đơn hiện tại VÀ tin nhắn MỚI NHẤT của khách không thay đổi thông tin cụ thể nào (chỉ nhắn "oke", "oke em", "ok", "oke nhé", "vâng", "dạ", "cảm ơn", icon) -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: [] (TUYỆT ĐỐI KHÔNG gọi lại); (2) Nếu CHƯA có trong ${ANTI_DUP_MEMORY_TOOL_NAME} (hoặc khách đổi/bổ sung thông tin mới) và khách vừa chốt hoặc trả lời đồng ý xác nhận đủ thông tin -> gọi công cụ để gửi.`
+}
+
+/** Tạo dòng nhắc đối chiếu bộ nhớ gắn vào `workflow.instruction` để đồng bộ với mô tả tool */
+function buildWorkflowAntiDupLine(composite_tool_name: string): string {
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message ở đầu hội thoại và ghi kết quả đối chiếu vào "thinking": nếu đơn đã gửi trùng nội dung mà tin nhắn MỚI NHẤT của khách chỉ là đáp ngắn ("oke", "oke em", "ok", "vâng", "cảm ơn") không đổi thông tin -> trả tools: [], KHÔNG gọi lại.`
 }
 
 /** Kiểm tra một đối tượng `storage` có đủ 3 endpoint đọc/ghi/xoá hợp lệ hay không */
@@ -651,10 +656,13 @@ export function useSendOrgMessage() {
           ...TARGET_LINES,
         ].join('\n')
 
+        const BROADCAST_GUARD = enable_anti_duplicate_memory.value
+          ? ` (và CHƯA trùng ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message)`
+          : ''
         BASE_TOOL.description = [
-          NORMALIZED_DESC,
           ANTI_DUP_LINE,
-          `[Chế độ nhiều nhóm: GỬI ĐỒNG LOẠT] Khi cần thông báo, BẮT BUỘC gọi công cụ này cho TẤT CẢ ${selected_targets.value.length} nhóm trong danh sách client_id (mỗi nhóm đúng 1 lần trong cùng 1 lượt).`,
+          NORMALIZED_DESC,
+          `[Chế độ nhiều nhóm: GỬI ĐỒNG LOẠT] Khi cần thông báo${BROADCAST_GUARD}, BẮT BUỘC gọi công cụ này cho TẤT CẢ ${selected_targets.value.length} nhóm trong danh sách client_id (mỗi nhóm đúng 1 lần trong cùng 1 lượt).`,
         ]
           .filter(Boolean)
           .join('\n')
@@ -691,8 +699,8 @@ export function useSendOrgMessage() {
         ].join('\n')
 
         BASE_TOOL.description = [
-          NORMALIZED_DESC,
           ANTI_DUP_LINE,
+          NORMALIZED_DESC,
           '[Chế độ nhiều nhóm: CHỌN LỌC] Chỉ chọn đúng nhóm phù hợp với quy tắc của từng client_id.',
         ]
           .filter(Boolean)
@@ -718,7 +726,7 @@ export function useSendOrgMessage() {
         }
       }
     } else {
-      BASE_TOOL.description = [CLEAN_BASE_DESC, ANTI_DUP_LINE]
+      BASE_TOOL.description = [ANTI_DUP_LINE, CLEAN_BASE_DESC]
         .filter(Boolean)
         .join('\n')
       BASE_TOOL.params = {
@@ -1380,6 +1388,30 @@ export function useSendOrgMessage() {
             WORKFLOW_ENTRY.tools[TOOL_INDEX],
           )
           WORKFLOW_ENTRY.tools[TOOL_INDEX] = patched_tool_saved
+
+          // Đồng bộ 1 dòng nhắc đối chiếu bộ nhớ vào workflow.instruction (không đè nội dung gốc của khách)
+          const RAW_WF_INSTRUCTION =
+            typeof WORKFLOW_ENTRY.instruction === 'string'
+              ? WORKFLOW_ENTRY.instruction
+              : ''
+          const CLEAN_WF_INSTRUCTION = RAW_WF_INSTRUCTION.replace(
+            DESCRIPTION_ANTI_DUP_BLOCK_REGEX,
+            '',
+          ).trim()
+          const WF_COMPOSITE_NAME = WORKFLOW_ENTRY.name
+            ? `${WORKFLOW_ENTRY.name}_${TARGET_TOOL_NAME}`
+            : TARGET_TOOL_NAME
+          if (enable_anti_duplicate_memory.value) {
+            WORKFLOW_ENTRY.instruction = [
+              CLEAN_WF_INSTRUCTION,
+              buildWorkflowAntiDupLine(WF_COMPOSITE_NAME),
+            ]
+              .filter(Boolean)
+              .join('\n')
+          } else if (RAW_WF_INSTRUCTION) {
+            WORKFLOW_ENTRY.instruction = CLEAN_WF_INSTRUCTION
+          }
+
           is_replaced = true
           break
         }
