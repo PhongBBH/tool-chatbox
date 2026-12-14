@@ -37,9 +37,12 @@ const { t } = useI18n()
 
 const SAVE_FLASH_DURATION_MS = 2_200
 const SKELETON_CONVERSATION_ROWS = [1, 2, 3, 4]
+/** Các nền tảng hỗ trợ gửi tin vào nhóm nội bộ được ưu tiên đưa lên đầu danh sách Bước 1 */
+const GROUP_CAPABLE_PLATFORMS = new Set(['ZALO_PERSONAL', 'CHATWORK'])
 
 const STORE = useSendOrgMessage()
 const is_page_picker_open = ref(false)
+const page_platform_filter = ref<'ALL' | 'GROUP_READY'>('ALL')
 const is_manual_id_open = ref(false)
 const is_link_template_editor_open = ref(false)
 const is_dev_json_open = ref(false)
@@ -152,6 +155,54 @@ const IS_STEP1_DONE = computed(
 /** Cờ xác định bước 2 (chọn ít nhất 1 đích nhận) đã hoàn thành hay chưa */
 const IS_STEP2_DONE = computed(() => STORE.selected_targets.value.length > 0)
 
+/** Thứ tự ưu tiên nền tảng tại Bước 1 (Zalo Cá nhân -> Chatwork -> các kênh còn lại) */
+function getPagePlatformSortRank(platform_type?: string): number {
+  if (platform_type === 'ZALO_PERSONAL') return 0
+  if (platform_type === 'CHATWORK') return 1
+  return 2
+}
+
+/** Kiểm tra một trang có thuộc nhóm nền tảng hỗ trợ gửi tin vào nhóm nội bộ hay không */
+function isGroupCapablePlatform(platform_type?: string): boolean {
+  return Boolean(platform_type && GROUP_CAPABLE_PLATFORMS.has(platform_type))
+}
+
+/** Kiểm tra trong danh sách trang đã lọc có ít nhất 1 trang hỗ trợ gửi nhóm không */
+const HAS_GROUP_CAPABLE_PAGES = computed(() =>
+  STORE.FILTERED_PAGES.value.some(page_entry =>
+    isGroupCapablePlatform(page_entry.type),
+  ),
+)
+
+/** Danh sách trang hiển thị ở Bước 1: luôn ưu tiên Zalo Cá nhân & Chatwork lên đầu */
+const SORTED_VISIBLE_PAGES = computed(() => {
+  const SOURCE_PAGES =
+    page_platform_filter.value === 'GROUP_READY'
+      ? STORE.FILTERED_PAGES.value.filter(page_entry =>
+          isGroupCapablePlatform(page_entry.type),
+        )
+      : STORE.FILTERED_PAGES.value
+
+  return [...SOURCE_PAGES].sort((page_a, page_b) => {
+    const RANK_DIFF =
+      getPagePlatformSortRank(page_a.type) - getPagePlatformSortRank(page_b.type)
+    if (RANK_DIFF !== 0) return RANK_DIFF
+    return (page_a.name || page_a.fb_page_id).localeCompare(
+      page_b.name || page_b.fb_page_id,
+    )
+  })
+})
+
+/** Cờ cảnh báo nhẹ khi trang đang chọn không hỗ trợ gửi vào nhóm Zalo (vd WEBSITE, FB_MESS, ZALO_OA) */
+const IS_SELECTED_PAGE_NON_GROUP = computed(() => {
+  const SELECTED_TYPE = STORE.SELECTED_PAGE.value?.type
+  return Boolean(
+    STORE.selected_page_id.value &&
+      SELECTED_TYPE &&
+      !isGroupCapablePlatform(SELECTED_TYPE),
+  )
+})
+
 /** Cờ hiển thị danh sách chọn trang ở bước 1 (tự thu gọn khi đã có trang được chọn) */
 const SHOULD_SHOW_PAGE_PICKER = computed(
   () => !STORE.selected_page_id.value || is_page_picker_open.value,
@@ -250,7 +301,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mx-auto w-full max-w-3xl space-y-3.5 pb-2 text-sm text-slate-800">
+  <!-- Khung bao ngoài nền xám nhẹ tạo phân tách rõ với nền trắng màn hình Thiết lập riêng của RETION -->
+  <div
+    class="mx-auto w-full max-w-3xl space-y-3.5 rounded-2xl border border-slate-200/80 bg-slate-50/75 p-3.5 text-sm text-slate-800 sm:p-4"
+  >
     <!-- Dải thông báo chế độ xem trước cục bộ (?demo=1) -->
     <div
       v-if="session_state.is_demo_mode"
@@ -628,18 +682,50 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- Danh sách trang cuộn gọn có avatar thật -->
+          <!-- Nút lọc nhanh các trang hỗ trợ gửi nhóm (Zalo Cá nhân / Chatwork) -->
           <div
-            class="thin-scrollbar max-h-52 overflow-y-auto rounded-xl border border-slate-200/80 divide-y divide-slate-100"
+            v-if="HAS_GROUP_CAPABLE_PAGES"
+            class="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-medium transition"
+              :class="
+                page_platform_filter === 'ALL'
+                  ? 'border-blue-500 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              "
+              @click="page_platform_filter = 'ALL'"
+            >
+              {{ t('page_filter_all') }}
+            </button>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition"
+              :class="
+                page_platform_filter === 'GROUP_READY'
+                  ? 'border-sky-500 bg-sky-50 text-sky-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              "
+              @click="page_platform_filter = 'GROUP_READY'"
+            >
+              <PlatformIcon platform="ZALO_PERSONAL" size_class="h-3 w-3" />
+              {{ t('page_filter_group_ready') }}
+            </button>
+          </div>
+
+          <!-- Danh sách trang cuộn gọn có avatar thật (ưu tiên Zalo Cá nhân & Chatwork lên đầu) -->
+          <div
+            class="thin-scrollbar max-h-52 overflow-y-auto rounded-xl border border-slate-200/80 bg-white divide-y divide-slate-100"
           >
             <div
-              v-if="!STORE.FILTERED_PAGES.value.length"
+              v-if="!SORTED_VISIBLE_PAGES.length"
               class="px-3 py-6 text-center text-xs text-slate-400"
             >
               {{ t('page_empty') }}
             </div>
             <button
-              v-for="page_entry in STORE.FILTERED_PAGES.value"
+              v-for="page_entry in SORTED_VISIBLE_PAGES"
               :key="page_entry.fb_page_id"
               type="button"
               class="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition"
@@ -670,6 +756,12 @@ onBeforeUnmount(() => {
                   <div class="flex items-center gap-1.5">
                     <span class="truncate text-xs font-semibold text-slate-900">
                       {{ page_entry.name || page_entry.fb_page_id }}
+                    </span>
+                    <span
+                      v-if="isGroupCapablePlatform(page_entry.type)"
+                      class="hidden shrink-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 sm:inline"
+                    >
+                      {{ t('page_group_recommended') }}
                     </span>
                     <span
                       v-if="page_entry.is_disconnected"
@@ -704,6 +796,15 @@ onBeforeUnmount(() => {
               </div>
             </button>
           </div>
+        </div>
+
+        <!-- Nhắc nhẹ khi người dùng chọn kênh không hỗ trợ gửi nhóm (vd WEBSITE, Facebook, Zalo OA) -->
+        <div
+          v-if="IS_SELECTED_PAGE_NON_GROUP"
+          class="mt-3 flex items-start gap-2 rounded-xl border border-sky-200/80 bg-sky-50/70 px-3 py-2 text-xs text-sky-900"
+        >
+          <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600" />
+          <span class="leading-relaxed">{{ t('page_non_group_notice') }}</span>
         </div>
 
         <!-- Ô nhập token thủ công: chỉ hiện khi thiếu token hoặc người dùng đang dán tay -->
@@ -1500,7 +1601,7 @@ onBeforeUnmount(() => {
 
       <!-- THANH HÀNH ĐỘNG CHÍNH -->
       <div
-        class="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/80 px-4 py-3"
+        class="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
       >
         <div class="flex flex-wrap items-center gap-2">
           <button
