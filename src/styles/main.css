@@ -40,3 +40,26 @@ body {
 .thin-scrollbar::-webkit-scrollbar-thumb:hover {
   background-color: #94a3b8;
 }
+
+/* Hiệu ứng mượt nhẹ cho thẻ chip nhóm và các khối thu gọn */
+.chip-enter-active,
+.chip-leave-active {
+  transition: all 0.18s ease;
+}
+
+.chip-enter-from,
+.chip-leave-to {
+  opacity: 0;
+  transform: scale(0.92);
+}
+
+.fade-slide-enter-active,
+.fade-slide-leave-active {
+  transition: all 0.18s ease;
+}
+
+.fade-slide-enter-from,
+.fade-slide-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}

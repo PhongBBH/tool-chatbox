@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   Code2,
@@ -18,12 +19,14 @@ import {
   Search,
   Send,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Users,
   X,
 } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useSession } from '@/app/session'
+import PlatformIcon from '@/components/PlatformIcon.vue'
 import { useSendOrgMessage } from '@/composables/use_send_org_message'
 import { showToast } from '@/composables/use_toast'
 import { useI18n } from '@/i18n/messages'
@@ -32,11 +35,17 @@ import type { ConversationDisplayStyle } from '@/api/retion_api'
 const { session_state, frame_state, setLocale } = useSession()
 const { t } = useI18n()
 
+const SAVE_FLASH_DURATION_MS = 2_200
+const SKELETON_CONVERSATION_ROWS = [1, 2, 3, 4]
+
 const STORE = useSendOrgMessage()
 const is_page_picker_open = ref(false)
 const is_manual_id_open = ref(false)
+const is_link_template_editor_open = ref(false)
 const is_dev_json_open = ref(false)
+const is_save_success_flash = ref(false)
 const failed_avatar_urls = ref<Record<string, boolean>>({})
+let save_flash_timer: number | undefined
 
 /** Bảng màu nền dịu dùng cho avatar chữ cái khi trang/nhóm chưa có ảnh đại diện */
 const AVATAR_TINT_CLASSES = [
@@ -161,6 +170,37 @@ const PREVIEW_CHAT_LINK = computed(() => {
     .replace(/\{\{ctx\.org_id\}\}/g, STORE.SELECTED_PAGE.value?.org_id || 'org_id')
 })
 
+/** Tóm tắt danh sách đích nhận hiển thị trên thanh tiêu đề khung xem trước Zalo */
+const PREVIEW_TARGET_SUMMARY = computed(() => {
+  if (!STORE.selected_targets.value.length) return t('preview_default_target')
+  const NAMES = STORE.selected_targets.value
+    .slice(0, 2)
+    .map(target_entry => target_entry.label)
+  const EXTRA_COUNT = STORE.selected_targets.value.length - NAMES.length
+  return EXTRA_COUNT > 0
+    ? `${NAMES.join(', ')} +${EXTRA_COUNT}`
+    : NAMES.join(', ')
+})
+
+/** Giờ phút hiện tại dạng HH:MM hiển thị trên bong bóng xem trước */
+const PREVIEW_TIME_TEXT = computed(() => {
+  const NOW = new Date()
+  const HOURS = String(NOW.getHours()).padStart(2, '0')
+  const MINUTES = String(NOW.getMinutes()).padStart(2, '0')
+  return `${HOURS}:${MINUTES}`
+})
+
+/** Lưu cấu hình và bật hiệu ứng nút xanh "Đã lưu" trong 2.2 giây khi thành công */
+async function handleSaveConfiguration(): Promise<void> {
+  const IS_SAVED = await STORE.saveConfiguration()
+  if (!IS_SAVED) return
+  is_save_success_flash.value = true
+  if (save_flash_timer) window.clearTimeout(save_flash_timer)
+  save_flash_timer = window.setTimeout(() => {
+    is_save_success_flash.value = false
+  }, SAVE_FLASH_DURATION_MS)
+}
+
 /** Chọn trang gửi tin và tự thu gọn danh sách trang cho gọn giao diện */
 async function handleSelectTargetPage(next_page_id: string): Promise<void> {
   is_page_picker_open.value = false
@@ -202,6 +242,10 @@ function formatRelativeTime(timestamp_ms?: number): string {
 
 onMounted(() => {
   void STORE.initialize()
+})
+
+onBeforeUnmount(() => {
+  if (save_flash_timer) window.clearTimeout(save_flash_timer)
 })
 </script>
 
@@ -346,13 +390,64 @@ onMounted(() => {
       </span>
     </div>
 
-    <!-- Khung đang tải ban đầu -->
-    <div
-      v-if="STORE.is_initializing.value"
-      class="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-slate-200/80 bg-white py-14 text-slate-500"
-    >
-      <Loader2 class="h-5 w-5 animate-spin text-blue-600" />
-      <span class="text-xs font-medium">{{ t('loading_config') }}</span>
+    <!-- Khung xương loading (Skeleton) khi đang tải ban đầu -->
+    <div v-if="STORE.is_initializing.value" class="space-y-3.5 animate-pulse">
+      <div
+        class="flex items-center justify-between rounded-2xl border border-slate-200/80 bg-slate-50/70 px-4 py-3"
+      >
+        <div class="flex items-center gap-2.5">
+          <div class="h-2.5 w-2.5 rounded-full bg-slate-200" />
+          <div class="h-3 w-32 rounded-full bg-slate-200" />
+        </div>
+        <div class="h-5 w-28 rounded-full bg-slate-200" />
+      </div>
+
+      <div class="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3.5">
+        <div class="flex items-center gap-3">
+          <div class="h-6 w-6 rounded-full bg-slate-200" />
+          <div class="space-y-1.5">
+            <div class="h-3.5 w-28 rounded-full bg-slate-200" />
+            <div class="h-2.5 w-60 rounded-full bg-slate-100" />
+          </div>
+        </div>
+        <div class="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+          <div class="flex items-center gap-3">
+            <div class="h-10 w-10 rounded-full bg-slate-200" />
+            <div class="space-y-2">
+              <div class="h-3.5 w-36 rounded-full bg-slate-200" />
+              <div class="h-2.5 w-24 rounded-full bg-slate-100" />
+            </div>
+          </div>
+          <div class="h-7 w-16 rounded-lg bg-slate-200" />
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-slate-200/80 bg-white p-4 space-y-3">
+        <div class="flex items-center gap-3">
+          <div class="h-6 w-6 rounded-full bg-slate-200" />
+          <div class="space-y-1.5">
+            <div class="h-3.5 w-40 rounded-full bg-slate-200" />
+            <div class="h-2.5 w-72 rounded-full bg-slate-100" />
+          </div>
+        </div>
+        <div class="space-y-2 rounded-xl border border-slate-100 p-3">
+          <div
+            v-for="row_idx in SKELETON_CONVERSATION_ROWS"
+            :key="row_idx"
+            class="flex items-center justify-between py-1.5"
+          >
+            <div class="flex items-center gap-2.5">
+              <div class="h-4 w-4 rounded bg-slate-200" />
+              <div class="h-8 w-8 rounded-full bg-slate-200" />
+              <div class="space-y-1.5">
+                <div class="h-3 w-32 rounded-full bg-slate-200" />
+                <div class="h-2.5 w-44 rounded-full bg-slate-100" />
+              </div>
+            </div>
+            <div class="h-2.5 w-8 rounded-full bg-slate-100" />
+          </div>
+        </div>
+      </div>
     </div>
 
     <template v-else>
@@ -399,20 +494,30 @@ onMounted(() => {
           class="mt-3.5 flex items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 transition hover:border-slate-300/80"
         >
           <div class="flex min-w-0 items-center gap-3">
-            <img
-              v-if="canShowAvatar(STORE.SELECTED_PAGE.value?.avatar)"
-              :src="STORE.SELECTED_PAGE.value?.avatar"
-              :alt="STORE.SELECTED_PAGE.value?.name || STORE.selected_page_id.value"
-              class="h-10 w-10 shrink-0 rounded-full border border-white object-cover shadow-sm"
-              @error="markAvatarFailed(STORE.SELECTED_PAGE.value?.avatar)"
-            />
-            <span
-              v-else
-              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold shadow-sm"
-              :class="getAvatarTintClass(STORE.selected_page_id.value)"
-            >
-              {{ getMonogram(STORE.SELECTED_PAGE.value?.name || STORE.selected_page_id.value) }}
-            </span>
+            <div class="relative shrink-0">
+              <img
+                v-if="canShowAvatar(STORE.SELECTED_PAGE.value?.avatar)"
+                :src="STORE.SELECTED_PAGE.value?.avatar"
+                :alt="STORE.SELECTED_PAGE.value?.name || STORE.selected_page_id.value"
+                class="h-10 w-10 rounded-full border border-white object-cover shadow-sm"
+                @error="markAvatarFailed(STORE.SELECTED_PAGE.value?.avatar)"
+              />
+              <span
+                v-else
+                class="flex h-10 w-10 items-center justify-center rounded-full text-xs font-bold shadow-sm"
+                :class="getAvatarTintClass(STORE.selected_page_id.value)"
+              >
+                {{ getMonogram(STORE.SELECTED_PAGE.value?.name || STORE.selected_page_id.value) }}
+              </span>
+              <span
+                class="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white p-0.5 shadow-sm ring-1 ring-slate-200/80"
+              >
+                <PlatformIcon
+                  :platform="STORE.SELECTED_PAGE.value?.type"
+                  size_class="h-3 w-3"
+                />
+              </span>
+            </div>
 
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5">
@@ -420,9 +525,13 @@ onMounted(() => {
                   {{ STORE.SELECTED_PAGE.value?.name || STORE.selected_page_id.value }}
                 </span>
                 <span
-                  class="shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                  class="inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
                   :class="getPlatformBadge(STORE.SELECTED_PAGE.value?.type).badge_class"
                 >
+                  <PlatformIcon
+                    :platform="STORE.SELECTED_PAGE.value?.type"
+                    size_class="h-3 w-3"
+                  />
                   {{ getPlatformBadge(STORE.SELECTED_PAGE.value?.type).label }}
                 </span>
               </div>
@@ -580,9 +689,10 @@ onMounted(() => {
 
               <div class="flex shrink-0 items-center gap-2">
                 <span
-                  class="rounded-md border px-2 py-0.5 text-[10px] font-medium"
+                  class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium"
                   :class="getPlatformBadge(page_entry.type).badge_class"
                 >
+                  <PlatformIcon :platform="page_entry.type" size_class="h-3 w-3" />
                   {{ getPlatformBadge(page_entry.type).label }}
                 </span>
                 <span
@@ -792,10 +902,23 @@ onMounted(() => {
           >
             <div
               v-if="STORE.is_loading_conversations.value"
-              class="flex items-center justify-center gap-2 py-8 text-xs text-slate-500"
+              class="animate-pulse divide-y divide-slate-100"
             >
-              <Loader2 class="h-4 w-4 animate-spin text-blue-600" />
-              <span>{{ t('conv_loading') }}</span>
+              <div
+                v-for="row_idx in SKELETON_CONVERSATION_ROWS"
+                :key="row_idx"
+                class="flex items-center justify-between gap-3 px-3 py-2.5"
+              >
+                <div class="flex items-center gap-2.5">
+                  <div class="h-4 w-4 rounded-md bg-slate-200" />
+                  <div class="h-8 w-8 rounded-full bg-slate-200" />
+                  <div class="space-y-1.5">
+                    <div class="h-3 w-36 rounded-full bg-slate-200" />
+                    <div class="h-2.5 w-48 rounded-full bg-slate-100" />
+                  </div>
+                </div>
+                <div class="h-2.5 w-8 rounded-full bg-slate-100" />
+              </div>
             </div>
 
             <div
@@ -1038,12 +1161,14 @@ onMounted(() => {
               </button>
             </div>
 
-            <!-- Dạng thẻ chip gọn (khi chọn 1 đích hoặc chế độ Gửi đồng loạt) -->
-            <div
+            <!-- Dạng thẻ chip gọn có hiệu ứng thêm/xoá mượt -->
+            <TransitionGroup
               v-if="
                 !STORE.IS_MULTI_TARGET_MODE.value ||
                 STORE.multi_target_mode.value === 'broadcast'
               "
+              name="chip"
+              tag="div"
               class="flex flex-wrap gap-2"
             >
               <div
@@ -1076,7 +1201,7 @@ onMounted(() => {
                   <X class="h-3 w-3" />
                 </button>
               </div>
-            </div>
+            </TransitionGroup>
 
             <!-- Dạng thẻ chi tiết kèm ô quy tắc (chỉ khi bật chế độ Gửi chọn lọc) -->
             <div v-else class="space-y-2">
@@ -1258,47 +1383,117 @@ onMounted(() => {
               </button>
             </div>
 
-            <div v-if="STORE.append_chat_link.value" class="space-y-1">
-              <div class="relative">
-                <Link2
-                  class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  v-model="STORE.chat_link_template.value"
-                  type="text"
-                  :placeholder="t('appendix_chat_link_placeholder')"
-                  class="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 font-mono text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
-                />
-              </div>
-              <p class="text-[11px] text-slate-400">
-                {{ t('appendix_chat_link_hint') }}
-              </p>
+            <!-- Ẩn chuỗi biến {{ctx.page_id}} mặc định sau nút "Tuỳ chỉnh mẫu link" cho sạch giao diện -->
+            <div v-if="STORE.append_chat_link.value" class="space-y-2">
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 transition hover:text-blue-800"
+                @click="is_link_template_editor_open = !is_link_template_editor_open"
+              >
+                <SlidersHorizontal class="h-3 w-3" />
+                {{
+                  is_link_template_editor_open
+                    ? t('appendix_hide_link_editor')
+                    : t('appendix_customize_link')
+                }}
+              </button>
+
+              <Transition name="fade-slide">
+                <div v-if="is_link_template_editor_open" class="space-y-1">
+                  <div class="relative">
+                    <Link2
+                      class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                      v-model="STORE.chat_link_template.value"
+                      type="text"
+                      :placeholder="t('appendix_chat_link_placeholder')"
+                      class="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 font-mono text-[11px] text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                    />
+                  </div>
+                  <p class="text-[11px] text-slate-400">
+                    {{ t('appendix_chat_link_hint') }}
+                  </p>
+                </div>
+              </Transition>
             </div>
           </div>
         </div>
 
-        <!-- Xem trước bong bóng tin nhắn gửi vào nhóm nội bộ -->
-        <div class="mt-3 rounded-xl border border-slate-200/70 bg-slate-50/70 p-3">
-          <div class="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-            <MessageSquare class="h-3.5 w-3.5 text-blue-500" />
-            <span>{{ t('preview_label') }}</span>
-          </div>
+        <!-- Khung xem trước trực tiếp mô phỏng tin nhắn thực tế trong phòng chat Zalo -->
+        <div class="mt-3.5 overflow-hidden rounded-2xl border border-sky-200/70 bg-[#e8f1f8]">
+          <!-- Thanh đầu phòng chat mini -->
           <div
-            class="max-w-lg rounded-2xl rounded-tl-sm border border-slate-200/70 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-slate-800 shadow-sm"
+            class="flex items-center justify-between gap-2 border-b border-sky-200/60 bg-white/75 px-3.5 py-2 backdrop-blur-sm"
           >
-            <p>{{ t('preview_sample_body') }}</p>
-            <p v-if="STORE.append_client_id.value" class="mt-1 text-slate-600">
-              • User Id: <span class="font-mono text-[11px]">8780300047720658810</span>
-            </p>
-            <p
-              v-if="STORE.append_chat_link.value && PREVIEW_CHAT_LINK"
-              class="mt-1 break-all text-slate-600"
-            >
-              • Link chat:
-              <span class="text-blue-600 underline decoration-blue-300">
-                {{ PREVIEW_CHAT_LINK }}
+            <div class="flex min-w-0 items-center gap-1.5 text-[11px]">
+              <MessageSquare class="h-3.5 w-3.5 shrink-0 text-sky-600" />
+              <span class="shrink-0 font-medium text-slate-500">
+                {{ t('preview_to_prefix') }}
               </span>
-            </p>
+              <span class="truncate font-semibold text-slate-800">
+                {{ PREVIEW_TARGET_SUMMARY }}
+              </span>
+            </div>
+            <span
+              class="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200/80"
+            >
+              <PlatformIcon
+                :platform="STORE.SELECTED_PAGE.value?.type"
+                size_class="h-3 w-3"
+              />
+              {{ t('preview_label') }}
+            </span>
+          </div>
+
+          <!-- Nội dung bong bóng tin nhắn kiểu Zalo -->
+          <div class="flex items-start gap-2.5 p-3.5">
+            <img
+              v-if="canShowAvatar(STORE.SELECTED_PAGE.value?.avatar)"
+              :src="STORE.SELECTED_PAGE.value?.avatar"
+              :alt="STORE.SELECTED_PAGE.value?.name || 'Sender'"
+              class="mt-0.5 h-8 w-8 shrink-0 rounded-full border border-white object-cover shadow-sm"
+              @error="markAvatarFailed(STORE.SELECTED_PAGE.value?.avatar)"
+            />
+            <span
+              v-else
+              class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white text-[11px] font-bold shadow-sm"
+              :class="getAvatarTintClass(STORE.selected_page_id.value || 'preview')"
+            >
+              {{ getMonogram(STORE.SELECTED_PAGE.value?.name || 'RETION') }}
+            </span>
+
+            <div class="min-w-0 max-w-lg flex-1">
+              <p class="mb-1 pl-1 text-[11px] font-medium text-slate-500">
+                {{ STORE.SELECTED_PAGE.value?.name || 'RETION AI' }}
+              </p>
+              <div
+                class="rounded-2xl rounded-tl-sm border border-sky-100 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-slate-800 shadow-sm"
+              >
+                <p>{{ t('preview_sample_body') }}</p>
+                <p v-if="STORE.append_client_id.value" class="mt-1 text-slate-600">
+                  • User Id: <span class="font-mono text-[11px]">8780300047720658810</span>
+                </p>
+                <p
+                  v-if="STORE.append_chat_link.value && PREVIEW_CHAT_LINK"
+                  class="mt-1 break-all text-slate-600"
+                >
+                  • Link chat:
+                  <span class="text-blue-600 underline decoration-blue-300">
+                    {{ PREVIEW_CHAT_LINK }}
+                  </span>
+                </p>
+                <div
+                  class="mt-2 flex items-center justify-between gap-2 text-[10px] text-slate-400"
+                >
+                  <span class="tabular-nums">{{ PREVIEW_TIME_TEXT }}</span>
+                  <span class="inline-flex items-center gap-0.5 font-medium text-sky-600">
+                    <CheckCheck class="h-3 w-3" />
+                    {{ t('preview_sent_status') }}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -1315,12 +1510,24 @@ onMounted(() => {
               !STORE.selected_page_id.value ||
               !STORE.selected_targets.value.length
             "
-            class="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-blue-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
-            @click="STORE.saveConfiguration()"
+            class="inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+            :class="
+              is_save_success_flash
+                ? 'bg-emerald-600 shadow-emerald-600/20 hover:bg-emerald-700'
+                : 'bg-blue-600 shadow-blue-600/20 hover:bg-blue-700'
+            "
+            @click="handleSaveConfiguration()"
           >
             <Loader2 v-if="STORE.is_saving.value" class="h-3.5 w-3.5 animate-spin" />
+            <Check v-else-if="is_save_success_flash" class="h-3.5 w-3.5" />
             <Save v-else class="h-3.5 w-3.5" />
-            {{ STORE.is_saving.value ? t('action_saving') : t('action_save') }}
+            {{
+              STORE.is_saving.value
+                ? t('action_saving')
+                : is_save_success_flash
+                  ? t('action_saved_flash')
+                  : t('action_save')
+            }}
           </button>
 
           <!-- Nút đồng bộ token riêng chỉ hiển thị trong dev_mode hoặc khi nhập token thủ công -->
@@ -1403,10 +1610,11 @@ onMounted(() => {
       </div>
 
       <!-- KHỐI GỬI TIN NHẮN THỬ NGHIỆM -->
-      <section
-        v-if="STORE.is_test_panel_open.value"
-        class="space-y-3 rounded-2xl border border-blue-200/80 bg-white p-4 shadow-sm"
-      >
+      <Transition name="fade-slide">
+        <section
+          v-if="STORE.is_test_panel_open.value"
+          class="space-y-3 rounded-2xl border border-blue-200/80 bg-white p-4 shadow-sm"
+        >
         <div class="flex items-start justify-between gap-2">
           <div>
             <h3 class="text-sm font-semibold text-slate-900">
@@ -1480,10 +1688,11 @@ onMounted(() => {
           "
         >
           <template v-if="STORE.last_test_result.value.is_ok">
-            <p class="font-semibold">
-              {{ t('test_ok_prefix') }} ({{ STORE.last_test_result.value.sent_at }})
+            <p class="flex items-center gap-1.5 font-semibold">
+              <CheckCheck class="h-4 w-4 shrink-0 text-emerald-600" />
+              <span>{{ t('test_ok_prefix') }} ({{ STORE.last_test_result.value.sent_at }})</span>
             </p>
-            <p class="mt-1 font-mono text-[11px]">
+            <p class="mt-1 font-mono text-[11px] opacity-80">
               recipient_id: {{ STORE.last_test_result.value.recipient_id }}
               <span v-if="STORE.last_test_result.value.message_id">
                 · message_id: {{ STORE.last_test_result.value.message_id }}
@@ -1496,7 +1705,8 @@ onMounted(() => {
             </p>
           </template>
         </div>
-      </section>
+        </section>
+      </Transition>
 
       <!-- KHỐI CHẾ ĐỘ NHÀ PHÁT TRIỂN (dev_mode=1 hoặc ?demo=1) -->
       <section
