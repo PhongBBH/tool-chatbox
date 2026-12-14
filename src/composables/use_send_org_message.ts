@@ -5,6 +5,7 @@ import {
   getAvailablePages,
   listHarnessSecrets,
   readConversations,
+  readHarnessDefaultConfig,
   readLinkOrg,
   readOrganizations,
   readPageSetting,
@@ -21,6 +22,9 @@ import { useI18n } from '@/i18n/messages'
 import type {
   IConversationRecord,
   IHarnessSecretMeta,
+  IMemoryConfig,
+  IMemoryStorageConfig,
+  IMemoryStoreConfig,
   IOrgInfo,
   IPageSetting,
   IPageSummary,
@@ -69,11 +73,171 @@ export type MultiTargetDeliveryMode = 'broadcast' | 'selective'
 
 const BROADCAST_MARKER = '[CHẾ ĐỘ GỬI ĐỒNG LOẠT]'
 const SELECTIVE_MARKER = '[CHẾ ĐỘ CHỌN LỌC]'
-const DESCRIPTION_MULTI_BLOCK_REGEX = /\n?\[Chế độ nhiều nhóm:[^\n]*$/g
+const ANTI_DUP_DESCRIPTION_PREFIX = '[Chống gửi trùng]'
+const DESCRIPTION_MULTI_BLOCK_REGEX = /\n?\[Chế độ nhiều nhóm:[^\n]*/g
+const DESCRIPTION_ANTI_DUP_BLOCK_REGEX = /\n?\[Chống gửi trùng\][^\n]*/g
+const ANTI_DUP_MEMORY_STORE_NAME = 'org_notify_sent'
+const ANTI_DUP_MEMORY_TOOL_NAME = 'memory_org_notify_sent'
+const ANTI_DUP_MEMORY_MAX_ITEMS = 5
+const ANTI_DUP_MEMORY_MAX_LENGTH = 500
+const SHORTTIME_MEMORY_URL_KEYWORD = 'harness_memory_shorttime'
 
-/** Gỡ khối ghi chú chế độ nhiều nhóm cũ khỏi description trước khi ghép bản mới */
-function stripMultiModeDescriptionBlock(raw_description: string): string {
-  return raw_description.replace(DESCRIPTION_MULTI_BLOCK_REGEX, '').trim()
+/** Kho lưu trữ bộ nhớ ngắn hạn chuẩn của RETION Harness dùng làm phương án dự phòng */
+const DEFAULT_SHORTTIME_MEMORY_STORAGE: IMemoryStorageConfig = {
+  read: {
+    request: {
+      method: 'POST',
+      url: 'http://10.10.0.40:1366/v1/llm/private/harness_memory_shorttime/read',
+      body: { keys: '{{args.keys}}' },
+      error_code: 'MEMORY_READ_FAILED',
+    },
+    result: { path: 'data' },
+  },
+  write: {
+    request: {
+      method: 'POST',
+      url: 'http://10.10.0.40:1366/v1/llm/private/harness_memory_shorttime/write',
+      body: { patches: '{{args.patches}}' },
+      error_code: 'MEMORY_WRITE_FAILED',
+    },
+    result: { path: 'data' },
+  },
+  remove: {
+    request: {
+      method: 'POST',
+      url: 'http://10.10.0.40:1366/v1/llm/private/harness_memory_shorttime/remove',
+      body: { keys: '{{args.keys}}' },
+      error_code: 'MEMORY_REMOVE_FAILED',
+    },
+    result: { path: 'data' },
+  },
+}
+
+/** Gỡ các khối ghi chú tự sinh cũ (chế độ nhiều nhóm & chống gửi trùng) trước khi ghép bản mới */
+function stripManagedDescriptionBlocks(raw_description: string): string {
+  return raw_description
+    .replace(DESCRIPTION_MULTI_BLOCK_REGEX, '')
+    .replace(DESCRIPTION_ANTI_DUP_BLOCK_REGEX, '')
+    .trim()
+}
+
+/** Tạo dòng mô tả chống gửi trùng gắn vào `tool.description` để ưu tiên cao hơn luật chung */
+function buildAntiDupDescriptionLine(): string {
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} Đọc trước dữ liệu nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại: nếu đơn hàng/lịch hẹn hiện tại TRÙNG last_sent_message hoặc tin nhắn MỚI NHẤT của khách chỉ là đáp ngắn/xác nhận lại/cảm ơn ("oke", "ok", "oke em", "oke nhé", "ok ạ", "vâng", "dạ", "cảm ơn", icon) không kèm thông tin thay đổi cụ thể -> TUYỆT ĐỐI KHÔNG gọi lại công cụ này.`
+}
+
+/** Kiểm tra một đối tượng `storage` có đủ 3 endpoint đọc/ghi/xoá hợp lệ hay không */
+function hasValidMemoryStorage(
+  storage_candidate?: IMemoryStorageConfig,
+): storage_candidate is IMemoryStorageConfig {
+  return Boolean(
+    storage_candidate?.read &&
+      storage_candidate?.write &&
+      storage_candidate?.remove,
+  )
+}
+
+/** Tìm cấu hình `storage` bộ nhớ ngắn hạn trong danh sách kho nhớ có sẵn */
+function findShorttimeStorageInStores(
+  stores?: IMemoryStoreConfig[],
+): IMemoryStorageConfig | undefined {
+  if (!isArray(stores)) return undefined
+  for (const STORE_ENTRY of stores) {
+    if (!hasValidMemoryStorage(STORE_ENTRY.storage)) continue
+    const READ_REQ = STORE_ENTRY.storage.read?.request as
+      | Record<string, unknown>
+      | undefined
+    const READ_URL = typeof READ_REQ?.url === 'string' ? READ_REQ.url : ''
+    if (READ_URL.includes(SHORTTIME_MEMORY_URL_KEYWORD))
+      return STORE_ENTRY.storage
+  }
+  return undefined
+}
+
+/** Dựng cấu hình kho nhớ chống gửi trùng khớp chính xác `<workflow>_<tool>` của trợ lý */
+function buildAntiDupMemoryStore(params: {
+  composite_tool_name: string
+  storage: IMemoryStorageConfig
+}): IMemoryStoreConfig {
+  return {
+    is_active: true,
+    name: ANTI_DUP_MEMORY_STORE_NAME,
+    scope: 'client',
+    storage: cloneDeep(params.storage),
+    max_items: ANTI_DUP_MEMORY_MAX_ITEMS,
+    max_length: ANTI_DUP_MEMORY_MAX_LENGTH,
+    as_tool: {
+      is_active: true,
+      name: ANTI_DUP_MEMORY_TOOL_NAME,
+      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG vào nhóm/hội thoại ở các lượt TRƯỚC — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: Nếu đơn hàng/lịch hẹn hiện tại TRÙNG với last_sent_message ở đây (ví dụ khách chỉ nhắn 'oke', 'oke em', 'ok', 'oke nhé', 'vâng', 'cảm ơn' hoặc hỏi lại thông tin cũ) -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${params.composite_tool_name} nữa. CHỈ gọi lại ${params.composite_tool_name} khi tin nhắn MỚI NHẤT của khách có thay đổi cụ thể (đổi giờ, đổi số người, đổi SĐT, đổi món) hoặc đặt một đơn mới hoàn toàn.`,
+      targets: ['classify', 'responder'],
+      keys: ['last_sent_message', 'last_sent_message_id'],
+    },
+    writers: [
+      {
+        key: 'last_sent_message',
+        from: 'tool_args',
+        tool: params.composite_tool_name,
+        path: 'message',
+        mode: 'set',
+        only_on_success: true,
+      },
+      {
+        key: 'last_sent_message_id',
+        from: 'tool_result',
+        tool: params.composite_tool_name,
+        path: 'data.message_id',
+        mode: 'set',
+        only_on_success: true,
+      },
+    ],
+  }
+}
+
+/**
+ * Gộp kho nhớ chống gửi trùng vào `ai_agent_memory` hiện có của trợ lý mà không ảnh hưởng
+ * các kho nhớ khác (như `profile`, `product`).
+ */
+function buildNextAgentMemory(params: {
+  existing_memory?: IMemoryConfig
+  composite_tool_name: string
+  is_enabled: boolean
+  resolved_storage: IMemoryStorageConfig
+}): IMemoryConfig | undefined {
+  const BASE_MEMORY: IMemoryConfig = params.existing_memory
+    ? cloneDeep(params.existing_memory)
+    : {}
+  const STORES_CLONE: IMemoryStoreConfig[] = isArray(BASE_MEMORY.stores)
+    ? cloneDeep(BASE_MEMORY.stores)
+    : []
+  const EXISTING_INDEX = STORES_CLONE.findIndex(
+    store_entry => store_entry.name === ANTI_DUP_MEMORY_STORE_NAME,
+  )
+
+  if (!params.is_enabled) {
+    if (EXISTING_INDEX < 0) return undefined
+    STORES_CLONE[EXISTING_INDEX] = {
+      ...STORES_CLONE[EXISTING_INDEX],
+      is_active: false,
+    }
+    return {
+      ...BASE_MEMORY,
+      stores: STORES_CLONE,
+    }
+  }
+
+  const MANAGED_STORE = buildAntiDupMemoryStore({
+    composite_tool_name: params.composite_tool_name,
+    storage: params.resolved_storage,
+  })
+  if (EXISTING_INDEX >= 0) STORES_CLONE[EXISTING_INDEX] = MANAGED_STORE
+  else STORES_CLONE.push(MANAGED_STORE)
+
+  return {
+    ...BASE_MEMORY,
+    is_active: true,
+    stores: STORES_CLONE,
+  }
 }
 
 /** Tạo tên khoá bí mật hợp lệ theo luật RETION (`^[A-Za-z_][A-Za-z0-9_]{0,63}$`) */
@@ -260,6 +424,7 @@ export function useSendOrgMessage() {
   const append_client_id = ref(false)
   const append_chat_link = ref(false)
   const chat_link_template = ref(DEFAULT_CHAT_LINK_TEMPLATE)
+  const enable_anti_duplicate_memory = ref(true)
 
   // Nhập thủ công client_id dự phòng
   const manual_client_id = ref('')
@@ -376,6 +541,17 @@ export function useSendOrgMessage() {
     return GROUP_FLAGS.size > 1
   })
 
+  /** Kiểm tra bộ nhớ chống gửi trùng `org_notify_sent` đã được bật sẵn trên trợ lý chưa */
+  const IS_ANTI_DUP_MEMORY_SYNCED = computed(() => {
+    const MEMORY = agent_setting.value?.ai_agent_memory
+    if (!MEMORY?.is_active || !isArray(MEMORY.stores)) return false
+    return MEMORY.stores.some(
+      store_entry =>
+        store_entry.name === ANTI_DUP_MEMORY_STORE_NAME &&
+        store_entry.is_active !== false,
+    )
+  })
+
   /** Cờ xác định công cụ đã cấu hình đầy đủ hay chưa */
   const CONFIG_STATUS = computed<
     'ready' | 'missing_secret' | 'incomplete' | 'tool_not_found'
@@ -449,9 +625,12 @@ export function useSendOrgMessage() {
       description: DEFAULT_MESSAGE_DESCRIPTION,
     }
 
-    const CLEAN_BASE_DESC = stripMultiModeDescriptionBlock(
+    const CLEAN_BASE_DESC = stripManagedDescriptionBlocks(
       BASE_TOOL.description || '',
     )
+    const ANTI_DUP_LINE = enable_anti_duplicate_memory.value
+      ? buildAntiDupDescriptionLine()
+      : ''
 
     if (IS_MULTI_TARGET_MODE.value) {
       const IS_BROADCAST = multi_target_mode.value === 'broadcast'
@@ -472,7 +651,13 @@ export function useSendOrgMessage() {
           ...TARGET_LINES,
         ].join('\n')
 
-        BASE_TOOL.description = `${NORMALIZED_DESC}\n[Chế độ nhiều nhóm: GỬI ĐỒNG LOẠT] Khi cần thông báo, BẮT BUỘC gọi công cụ này cho TẤT CẢ ${selected_targets.value.length} nhóm trong danh sách client_id (mỗi nhóm đúng 1 lần trong cùng 1 lượt).`
+        BASE_TOOL.description = [
+          NORMALIZED_DESC,
+          ANTI_DUP_LINE,
+          `[Chế độ nhiều nhóm: GỬI ĐỒNG LOẠT] Khi cần thông báo, BẮT BUỘC gọi công cụ này cho TẤT CẢ ${selected_targets.value.length} nhóm trong danh sách client_id (mỗi nhóm đúng 1 lần trong cùng 1 lượt).`,
+        ]
+          .filter(Boolean)
+          .join('\n')
         BASE_TOOL.params = {
           type: 'object',
           properties: {
@@ -505,7 +690,13 @@ export function useSendOrgMessage() {
           ...RULE_LINES,
         ].join('\n')
 
-        BASE_TOOL.description = `${NORMALIZED_DESC}\n[Chế độ nhiều nhóm: CHỌN LỌC] Chỉ chọn đúng nhóm phù hợp với quy tắc của từng client_id.`
+        BASE_TOOL.description = [
+          NORMALIZED_DESC,
+          ANTI_DUP_LINE,
+          '[Chế độ nhiều nhóm: CHỌN LỌC] Chỉ chọn đúng nhóm phù hợp với quy tắc của từng client_id.',
+        ]
+          .filter(Boolean)
+          .join('\n')
         BASE_TOOL.params = {
           type: 'object',
           properties: {
@@ -527,7 +718,9 @@ export function useSendOrgMessage() {
         }
       }
     } else {
-      BASE_TOOL.description = CLEAN_BASE_DESC
+      BASE_TOOL.description = [CLEAN_BASE_DESC, ANTI_DUP_LINE]
+        .filter(Boolean)
+        .join('\n')
       BASE_TOOL.params = {
         type: 'object',
         properties: {
@@ -854,6 +1047,13 @@ export function useSendOrgMessage() {
       org_records.value = isArray(ORGS_RES) ? ORGS_RES : []
       harness_secrets.value = isArray(SECRETS_RES) ? SECRETS_RES : []
 
+      // Khôi phục trạng thái công tắc Bộ nhớ chống gửi trùng (mặc định BẬT nếu người dùng chưa chủ động tắt)
+      const EXISTING_ANTI_DUP_STORE = AGENT_RES?.ai_agent_memory?.stores?.find(
+        store_entry => store_entry.name === ANTI_DUP_MEMORY_STORE_NAME,
+      )
+      enable_anti_duplicate_memory.value =
+        EXISTING_ANTI_DUP_STORE?.is_active !== false
+
       const RAW_PAGES = values(PAGES_RES || {}).filter(page_entry =>
         Boolean(page_entry?.fb_page_id),
       )
@@ -1105,6 +1305,21 @@ export function useSendOrgMessage() {
           window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
         )
         matched_tool_config.value = cloneDeep(GENERATED_TOOL_PATCH.value)
+        const DEMO_WF =
+          matched_workflow_name.value || frame_state.value.workflow_name
+        const DEMO_TOOL =
+          matched_tool_config.value?.name || frame_state.value.tool_name
+        const DEMO_COMPOSITE = DEMO_WF ? `${DEMO_WF}_${DEMO_TOOL}` : DEMO_TOOL
+        const DEMO_MEMORY = buildNextAgentMemory({
+          existing_memory: agent_setting.value?.ai_agent_memory,
+          composite_tool_name: DEMO_COMPOSITE,
+          is_enabled: enable_anti_duplicate_memory.value,
+          resolved_storage: DEFAULT_SHORTTIME_MEMORY_STORAGE,
+        })
+        agent_setting.value = {
+          ...(agent_setting.value || {}),
+          ...(DEMO_MEMORY ? { ai_agent_memory: DEMO_MEMORY } : {}),
+        }
         has_just_saved.value = true
         if (TOKEN_TO_SYNC) {
           harness_secrets.value = uniqBy(
@@ -1176,9 +1391,43 @@ export function useSendOrgMessage() {
         return false
       }
 
+      // Bước 3: Tự động bật/cập nhật Bộ nhớ chống gửi trùng trong cùng 1 lần lưu (không đè kho nhớ khác)
+      const COMPOSITE_TOOL_NAME = TARGET_WF_NAME
+        ? `${TARGET_WF_NAME}_${TARGET_TOOL_NAME}`
+        : TARGET_TOOL_NAME
+      let resolved_memory_storage: IMemoryStorageConfig =
+        DEFAULT_SHORTTIME_MEMORY_STORAGE
+      if (enable_anti_duplicate_memory.value) {
+        const EXISTING_ANTI_DUP = FRESH_AGENT?.ai_agent_memory?.stores?.find(
+          store_entry => store_entry.name === ANTI_DUP_MEMORY_STORE_NAME,
+        )
+        const REUSED_STORAGE =
+          (hasValidMemoryStorage(EXISTING_ANTI_DUP?.storage)
+            ? EXISTING_ANTI_DUP?.storage
+            : undefined) ||
+          findShorttimeStorageInStores(FRESH_AGENT?.ai_agent_memory?.stores)
+        if (REUSED_STORAGE) {
+          resolved_memory_storage = REUSED_STORAGE
+        } else {
+          const DEFAULT_HARNESS_CFG = await readHarnessDefaultConfig()
+          const DEFAULT_STORAGE = findShorttimeStorageInStores(
+            DEFAULT_HARNESS_CFG?.ai_agent_memory?.stores,
+          )
+          if (DEFAULT_STORAGE) resolved_memory_storage = DEFAULT_STORAGE
+        }
+      }
+
+      const NEXT_AGENT_MEMORY = buildNextAgentMemory({
+        existing_memory: FRESH_AGENT?.ai_agent_memory,
+        composite_tool_name: COMPOSITE_TOOL_NAME,
+        is_enabled: enable_anti_duplicate_memory.value,
+        resolved_storage: resolved_memory_storage,
+      })
+
       const UPDATED_AGENT = await updateAgentWorkflowConfigs(
         AGENT_ID,
         WORKFLOWS_CLONE,
+        NEXT_AGENT_MEMORY,
       )
       agent_setting.value = UPDATED_AGENT
       matched_tool_config.value = cloneDeep(patched_tool_saved)
@@ -1340,6 +1589,7 @@ export function useSendOrgMessage() {
     append_client_id,
     append_chat_link,
     chat_link_template,
+    enable_anti_duplicate_memory,
     manual_client_id,
     manual_client_label,
     manual_client_is_group,
@@ -1357,6 +1607,7 @@ export function useSendOrgMessage() {
     FILTERED_PAGES,
     TARGET_SECRET_NAME,
     IS_SECRET_PRESENT_IN_AGENT,
+    IS_ANTI_DUP_MEMORY_SYNCED,
     RESOLVED_TOKEN_SOURCE,
     IS_MULTI_TARGET_MODE,
     IS_TARGET_LIMIT_REACHED,

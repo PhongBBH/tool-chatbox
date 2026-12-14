@@ -217,6 +217,92 @@ export interface IWorkflowConfig {
   [key: string]: unknown
 }
 
+/** Cấu hình 3 endpoint đọc/ghi/xoá cho kho lưu trữ bộ nhớ trợ lý ảo */
+export interface IMemoryStorageConfig {
+  /** Endpoint đọc dữ liệu kho nhớ */
+  read: Record<string, unknown>
+  /** Endpoint ghi dữ liệu kho nhớ */
+  write: Record<string, unknown>
+  /** Endpoint xoá dữ liệu kho nhớ */
+  remove: Record<string, unknown>
+}
+
+/** Quy tắc tự động nhặt dữ liệu từ tham số hoặc kết quả tool vào kho nhớ */
+export interface IMemoryWriterConfig {
+  /** Trạng thái bật/tắt quy tắc ghi */
+  is_active?: boolean
+  /** Tên trường lưu trong kho nhớ */
+  key: string
+  /** Nguồn nhặt dữ liệu: tham số model truyền hoặc kết quả API trả về */
+  from: 'tool_args' | 'tool_result'
+  /** Tên đầy đủ của tool nguồn dạng `<workflow>_<tool>` */
+  tool: string
+  /** Đường dẫn lấy giá trị lồng bên trong nguồn */
+  path?: string
+  /** Chế độ ghi dữ liệu */
+  mode?: 'set' | 'append' | 'delete'
+  /** Chỉ ghi khi tool chạy không lỗi */
+  only_on_success?: boolean
+}
+
+/** Cấu hình tiêm kho nhớ vào hội thoại dưới dạng kết quả tool giả */
+export interface IMemoryAsToolConfig {
+  /** Trạng thái bật/tắt tiêm kho nhớ */
+  is_active?: boolean
+  /** Tên công cụ giả hiển thị cho model */
+  name: string
+  /** Mô tả cách model đọc và áp dụng dữ liệu đã nhớ */
+  description?: string
+  /** Các bước LLM được tiêm kho nhớ */
+  targets?: Array<'classify' | 'responder'>
+  /** Danh sách trắng các khoá được tiêm */
+  keys?: string[]
+  /** Giới hạn độ dài từng giá trị khi tiêm */
+  max_length?: number
+}
+
+/** Cấu hình một kho nhớ của trợ lý ảo v3 */
+export interface IMemoryStoreConfig {
+  /** Trạng thái kích hoạt kho nhớ */
+  is_active?: boolean
+  /** Tên định danh duy nhất của kho nhớ */
+  name: string
+  /** Phạm vi áp dụng theo từng khách hoặc nhóm khách */
+  scope: 'client' | 'group'
+  /** Thời gian sống (ms) */
+  ttl?: number
+  /** Số trường tối đa trong kho */
+  max_items?: number
+  /** Độ dài tối đa (ký tự) của mỗi giá trị */
+  max_length?: number
+  /** Kho lưu trữ riêng của kho nhớ này */
+  storage?: IMemoryStorageConfig
+  /** Giữ lại khi khách gõ /reset hay không */
+  keep_on_reset?: boolean
+  /** Cấu hình tiêm kho nhớ dưới dạng kết quả tool */
+  as_tool?: IMemoryAsToolConfig
+  /** Danh sách quy tắc ghi tự động từ các tool */
+  writers?: IMemoryWriterConfig[]
+  /** Giữ nguyên các trường mở rộng khác từ RETION */
+  [key: string]: unknown
+}
+
+/** Khối thiết lập bộ nhớ `ai_agent_memory` của trợ lý ảo v3 */
+export interface IMemoryConfig {
+  /** Công tắc tổng bật/tắt hệ thống bộ nhớ của trợ lý */
+  is_active?: boolean
+  /** Danh sách các kho nhớ */
+  stores?: IMemoryStoreConfig[]
+  /** Kho lưu trữ dùng chung nếu kho con không khai báo riêng */
+  storage?: IMemoryStorageConfig
+  /** Danh sách khoá bị chặn ghi tự động */
+  deny_keys?: string[]
+  /** Danh sách regex giá trị bị chặn ghi tự động */
+  deny_values?: string[]
+  /** Giữ nguyên các trường mở rộng khác từ RETION */
+  [key: string]: unknown
+}
+
 /** Dữ liệu cài đặt trang / trợ lý ảo từ /app/page/read_page_setting */
 export interface IPageSetting {
   /** ID trang hoặc agent */
@@ -229,6 +315,8 @@ export interface IPageSetting {
   update_token?: string
   /** Danh sách cấu hình workflow của trợ lý ảo v3 */
   ai_agent_workflow_configs?: IWorkflowConfig[]
+  /** Thiết lập bộ nhớ của trợ lý ảo v3 */
+  ai_agent_memory?: IMemoryConfig
   /** Các trường cấu hình khác của trang */
   [key: string]: unknown
 }

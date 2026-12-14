@@ -3,6 +3,7 @@ import { retionRequest } from '@/api/http_client'
 import type {
   IHarnessSecretMeta,
   ILinkOrgResult,
+  IMemoryConfig,
   IOrgInfo,
   IPageDetailEntry,
   IPageSetting,
@@ -35,18 +36,39 @@ export async function readPageSetting(
   })
 }
 
-/** Cập nhật mảng `ai_agent_workflow_configs` vào hồ sơ trợ lý ảo */
+/** Cập nhật mảng `ai_agent_workflow_configs` (và tuỳ chọn `ai_agent_memory`) vào hồ sơ trợ lý ảo */
 export async function updateAgentWorkflowConfigs(
   agent_id: string,
   workflow_configs: IWorkflowConfig[],
+  agent_memory?: IMemoryConfig,
 ): Promise<IPageSetting> {
+  const REQUEST_BODY: Record<string, unknown> = {
+    page_id: agent_id,
+    ai_agent_workflow_configs: workflow_configs,
+  }
+  if (agent_memory) REQUEST_BODY.ai_agent_memory = agent_memory
+
   return retionRequest<IPageSetting>({
     url: `${RETION_HOSTS.HARNESS_SERVICE}/app/page/update_page_setting`,
-    body: {
-      page_id: agent_id,
-      ai_agent_workflow_configs: workflow_configs,
-    },
+    body: REQUEST_BODY,
   })
+}
+
+/**
+ * Đọc bản mẫu cấu hình mặc định từ RETION Harness để lấy endpoint `storage` bộ nhớ mới nhất.
+ * WHY không throw lỗi cứng: nếu endpoint này tạm không phản hồi vẫn dùng fallback storage chuẩn.
+ */
+export async function readHarnessDefaultConfig(): Promise<{
+  ai_agent_memory?: IMemoryConfig
+} | null> {
+  try {
+    return await retionRequest<{ ai_agent_memory?: IMemoryConfig }>({
+      url: `${RETION_HOSTS.HARNESS_LLM}/app/agent/harness_default_config`,
+      body: {},
+    })
+  } catch (e) {
+    return null
+  }
 }
 
 /** Lấy danh sách tất cả trang khả dụng mà người dùng hiện tại có quyền truy cập */
