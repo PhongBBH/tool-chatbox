@@ -12,12 +12,20 @@ body {
   margin: 0;
   padding: 0;
   background-color: #ffffff;
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    'Inter',
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Thanh cuộn mảnh, gọn cho danh sách hội thoại cố định chiều cao */
 .thin-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 .thin-scrollbar::-webkit-scrollbar-track {
