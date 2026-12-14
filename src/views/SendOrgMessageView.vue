@@ -2,6 +2,7 @@
 import {
   AlertTriangle,
   ArrowRight,
+  Building2,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -24,7 +25,7 @@ import {
   Users,
   X,
 } from 'lucide-vue-next'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useSession } from '@/app/session'
 import PlatformIcon from '@/components/PlatformIcon.vue'
 import { useSendOrgMessage } from '@/composables/use_send_org_message'
@@ -43,6 +44,10 @@ const GROUP_CAPABLE_PLATFORMS = new Set(['ZALO_PERSONAL', 'CHATWORK'])
 const STORE = useSendOrgMessage()
 const is_page_picker_open = ref(false)
 const page_platform_filter = ref<'ALL' | 'GROUP_READY'>('ALL')
+const is_org_dropdown_open = ref(false)
+const org_search_keyword = ref('')
+const org_dropdown_ref = ref<HTMLElement | null>(null)
+const org_search_input_ref = ref<HTMLInputElement | null>(null)
 const is_manual_id_open = ref(false)
 const is_link_template_editor_open = ref(false)
 const is_dev_json_open = ref(false)
@@ -154,6 +159,64 @@ const IS_STEP1_DONE = computed(
 
 /** Cờ xác định bước 2 (chọn ít nhất 1 đích nhận) đã hoàn thành hay chưa */
 const IS_STEP2_DONE = computed(() => STORE.selected_targets.value.length > 0)
+
+/** Chuẩn hoá chữ không dấu tiếng Việt để tìm kiếm tổ chức nhanh */
+function normalizeOrgSearch(raw_text: string): string {
+  return raw_text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim()
+}
+
+/** Tên hiển thị của tổ chức đang được chọn ở Bước 1 */
+const SELECTED_ORG_LABEL = computed(() => {
+  if (STORE.selected_org_id.value === STORE.ALL_ORGS_FILTER)
+    return t('org_all')
+  const MATCH_ORG = STORE.org_records.value.find(
+    org_entry => org_entry.org_id === STORE.selected_org_id.value,
+  )
+  return MATCH_ORG?.org_info?.org_name || STORE.selected_org_id.value
+})
+
+/** Danh sách tổ chức sau khi lọc theo từ khoá tìm kiếm không dấu */
+const FILTERED_ORG_RECORDS = computed(() => {
+  const NORM_KEYWORD = normalizeOrgSearch(org_search_keyword.value)
+  if (!NORM_KEYWORD) return STORE.org_records.value
+  return STORE.org_records.value.filter(org_entry => {
+    const HAYSTACK = normalizeOrgSearch(
+      `${org_entry.org_info?.org_name || ''} ${org_entry.org_id}`,
+    )
+    return HAYSTACK.includes(NORM_KEYWORD)
+  })
+})
+
+/** Đóng/mở dropdown tìm kiếm tổ chức và tự focus vào ô tìm kiếm */
+async function toggleOrgDropdown(): Promise<void> {
+  is_org_dropdown_open.value = !is_org_dropdown_open.value
+  if (is_org_dropdown_open.value) {
+    org_search_keyword.value = ''
+    await nextTick()
+    org_search_input_ref.value?.focus()
+  }
+}
+
+/** Chọn 1 tổ chức trong dropdown và đóng danh sách */
+function selectOrgFilter(next_org_id: string): void {
+  STORE.selected_org_id.value = next_org_id
+  is_org_dropdown_open.value = false
+  org_search_keyword.value = ''
+}
+
+/** Đóng dropdown tổ chức khi người dùng bấm ra ngoài */
+function handleDocumentMouseDown(mouse_event: MouseEvent): void {
+  if (!is_org_dropdown_open.value) return
+  const TARGET_NODE = mouse_event.target as Node | null
+  if (TARGET_NODE && org_dropdown_ref.value?.contains(TARGET_NODE)) return
+  is_org_dropdown_open.value = false
+}
 
 /** Thứ tự ưu tiên nền tảng tại Bước 1 (Zalo Cá nhân -> Chatwork -> các kênh còn lại) */
 function getPagePlatformSortRank(platform_type?: string): number {
@@ -292,10 +355,12 @@ function formatRelativeTime(timestamp_ms?: number): string {
 }
 
 onMounted(() => {
+  document.addEventListener('mousedown', handleDocumentMouseDown)
   void STORE.initialize()
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', handleDocumentMouseDown)
   if (save_flash_timer) window.clearTimeout(save_flash_timer)
 })
 </script>
@@ -636,31 +701,127 @@ onBeforeUnmount(() => {
         <!-- Bộ chọn danh sách trang (mở khi chưa chọn hoặc bấm "Đổi trang") -->
         <div v-if="SHOULD_SHOW_PAGE_PICKER" class="mt-3.5 space-y-3">
           <div class="grid gap-2.5 sm:grid-cols-2">
-            <!-- Bộ lọc tổ chức -->
-            <div>
+            <!-- Bộ lọc tổ chức có ô tìm kiếm không dấu -->
+            <div ref="org_dropdown_ref" class="relative">
               <label class="mb-1 block text-[11px] font-medium text-slate-500">
                 {{ t('org_label') }}
               </label>
-              <div class="relative">
-                <select
-                  v-model="STORE.selected_org_id.value"
-                  class="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50/50 py-2 pl-3 pr-8 text-xs font-medium text-slate-800 transition focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15"
-                >
-                  <option :value="STORE.ALL_ORGS_FILTER">
-                    {{ t('org_all') }}
-                  </option>
-                  <option
-                    v-for="org_entry in STORE.org_records.value"
-                    :key="org_entry.org_id"
-                    :value="org_entry.org_id"
-                  >
-                    {{ org_entry.org_info?.org_name || org_entry.org_id }}
-                  </option>
-                </select>
+              <button
+                type="button"
+                class="flex w-full items-center justify-between gap-2 rounded-xl border bg-slate-50/50 py-2 pl-3 pr-2.5 text-left text-xs font-medium text-slate-800 transition hover:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                :class="
+                  is_org_dropdown_open
+                    ? 'border-blue-500 bg-white ring-2 ring-blue-500/15'
+                    : 'border-slate-200'
+                "
+                @click="toggleOrgDropdown()"
+              >
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <Building2 class="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <span class="truncate">{{ SELECTED_ORG_LABEL }}</span>
+                </span>
                 <ChevronDown
-                  class="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  class="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150"
+                  :class="{ 'rotate-180 text-blue-600': is_org_dropdown_open }"
                 />
-              </div>
+              </button>
+
+              <Transition name="fade-slide">
+                <div
+                  v-if="is_org_dropdown_open"
+                  class="absolute left-0 right-0 z-30 mt-1.5 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
+                  @keydown.esc="is_org_dropdown_open = false"
+                >
+                  <!-- Ô nhập tìm kiếm tổ chức -->
+                  <div class="border-b border-slate-100 p-2">
+                    <div class="relative">
+                      <Search
+                        class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                      />
+                      <input
+                        ref="org_search_input_ref"
+                        v-model="org_search_keyword"
+                        type="text"
+                        :placeholder="t('org_search_placeholder')"
+                        class="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pl-8 pr-7 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        v-if="org_search_keyword"
+                        type="button"
+                        class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                        @click="org_search_keyword = ''"
+                      >
+                        <X class="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Danh sách tổ chức khớp tìm kiếm -->
+                  <div class="thin-scrollbar max-h-48 overflow-y-auto py-1">
+                    <button
+                      v-if="!org_search_keyword.trim()"
+                      type="button"
+                      class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-slate-50"
+                      :class="
+                        STORE.selected_org_id.value === STORE.ALL_ORGS_FILTER
+                          ? 'bg-blue-50/70 font-semibold text-blue-700'
+                          : 'text-slate-700'
+                      "
+                      @click="selectOrgFilter(STORE.ALL_ORGS_FILTER)"
+                    >
+                      <span class="truncate">{{ t('org_all') }}</span>
+                      <Check
+                        v-if="STORE.selected_org_id.value === STORE.ALL_ORGS_FILTER"
+                        class="h-3.5 w-3.5 shrink-0 text-blue-600"
+                      />
+                    </button>
+
+                    <div
+                      v-if="!FILTERED_ORG_RECORDS.length"
+                      class="px-3 py-4 text-center text-xs text-slate-400"
+                    >
+                      {{ t('org_empty') }}
+                    </div>
+
+                    <button
+                      v-for="org_entry in FILTERED_ORG_RECORDS"
+                      :key="org_entry.org_id"
+                      type="button"
+                      class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition hover:bg-slate-50"
+                      :class="
+                        STORE.selected_org_id.value === org_entry.org_id
+                          ? 'bg-blue-50/70 font-semibold text-blue-700'
+                          : 'text-slate-700'
+                      "
+                      @click="selectOrgFilter(org_entry.org_id)"
+                    >
+                      <div class="flex min-w-0 items-center gap-2">
+                        <img
+                          v-if="canShowAvatar(org_entry.org_info?.org_avatar)"
+                          :src="org_entry.org_info?.org_avatar"
+                          :alt="org_entry.org_info?.org_name || org_entry.org_id"
+                          class="h-5 w-5 shrink-0 rounded-full object-cover"
+                          @error="markAvatarFailed(org_entry.org_info?.org_avatar)"
+                        />
+                        <span
+                          v-else
+                          class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold"
+                          :class="getAvatarTintClass(org_entry.org_id)"
+                        >
+                          {{ getMonogram(org_entry.org_info?.org_name || org_entry.org_id) }}
+                        </span>
+                        <span class="truncate">
+                          {{ org_entry.org_info?.org_name || org_entry.org_id }}
+                        </span>
+                      </div>
+                      <Check
+                        v-if="STORE.selected_org_id.value === org_entry.org_id"
+                        class="h-3.5 w-3.5 shrink-0 text-blue-600"
+                      />
+                    </button>
+                  </div>
+                </div>
+              </Transition>
             </div>
 
             <!-- Tìm kiếm nhanh trang -->
