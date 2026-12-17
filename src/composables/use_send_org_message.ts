@@ -2,9 +2,11 @@ import { cloneDeep, isArray, orderBy, uniq, uniqBy, values } from 'lodash-es'
 import { computed, ref, watch } from 'vue'
 import {
   CONVERSATION_PAGE_LIMIT,
+  ensureChatworkPage,
   getAvailablePages,
   listHarnessSecrets,
   readConversations,
+  readCurrentUser,
   readHarnessDefaultConfig,
   readLinkOrg,
   readOrganizations,
@@ -21,6 +23,7 @@ import { showToast } from '@/composables/use_toast'
 import { useI18n } from '@/i18n/messages'
 import type {
   IConversationRecord,
+  ICurrentUserInfo,
   IHarnessSecretMeta,
   IMemoryConfig,
   IMemoryStorageConfig,
@@ -68,6 +71,10 @@ const DEFAULT_MESSAGE_DESCRIPTION =
   'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin nhận diện (tên khách, SĐT nếu có, giờ/ngày/số người/sản phẩm/dịch vụ...). Khi CẬP NHẬT hoặc HỦY đơn đã chốt trước đó, BẮT BUỘC ghi rõ nhãn [CẬP NHẬT] hoặc [HỦY] kèm lại đầy đủ thông tin nhận diện đơn để bộ phận nội bộ đối chiếu. TUYỆT ĐỐI không bịa thông tin khách chưa cung cấp.'
 const ALL_ORGS_FILTER = '__ALL__'
 const PLATFORM_ZALO_PERSONAL = 'ZALO_PERSONAL'
+const PLATFORM_CHATWORK = 'CHATWORK'
+const CHATWORK_ID_SEPARATOR = '_'
+const CHATWORK_PAGE_ID_PARTS = 2
+const CHATWORK_LLM_CONVERSATION_TYPE = 'LLM'
 const DEMO_NETWORK_DELAY_MS = 350
 /** Giới hạn tối đa số nhóm/hội thoại trong 1 công cụ để tránh Zalo/Meta đánh spam và quá tải lượt gọi AI */
 export const MAX_SELECTED_TARGETS = 5
@@ -639,6 +646,40 @@ function parseMultiTargetDescriptions(
   return PARSED_MAP
 }
 
+/** Tách `org_id` và `user_id` từ mã trang Chatwork (`<org_id>_<user_id>`) */
+function parseChatworkPageId(
+  page_id: string,
+): { org_id: string; user_id: string } | null {
+  if (!page_id) return null
+  const PARTS = page_id.split(CHATWORK_ID_SEPARATOR)
+  if (PARTS.length !== CHATWORK_PAGE_ID_PARTS || !PARTS[0] || !PARTS[1])
+    return null
+  return { org_id: PARTS[0], user_id: PARTS[1] }
+}
+
+/**
+ * Tạo danh sách trang Chat nội bộ RETION (`CHATWORK`) theo từng tổ chức của người dùng hiện tại.
+ * WHY tự dựng từ `org_records` + `current_user`: `get_available_pages` cố ý bỏ qua `CHATWORK`
+ * (vì Chatwork không nằm trong bảng `OwnerShip` của tổ chức).
+ */
+function buildChatworkPagesForUser(
+  orgs: IOrgInfo[],
+  current_user: ICurrentUserInfo | null,
+): IPageSummary[] {
+  const USER_ID = current_user?.user_id?.trim()
+  if (!USER_ID || !orgs.length) return []
+  const DISPLAY_NAME = current_user?.full_name?.trim() || USER_ID
+  return uniqBy(orgs, 'org_id')
+    .filter(org_entry => Boolean(org_entry.org_id))
+    .map(org_entry => ({
+      fb_page_id: `${org_entry.org_id}${CHATWORK_ID_SEPARATOR}${USER_ID}`,
+      name: `Chat nội bộ (${DISPLAY_NAME})`,
+      type: PLATFORM_CHATWORK,
+      avatar: current_user?.avatar || org_entry.org_info?.org_avatar,
+      org_id: org_entry.org_id,
+    }))
+}
+
 /** Chuẩn hoá bỏ dấu tiếng Việt để tìm kiếm trang / hội thoại thân thiện */
 function normalizeVietnameseSearch(raw_text: string): string {
   return raw_text
@@ -672,6 +713,12 @@ const DEMO_PAGES: IPageSummary[] = [
     org_id: '19850b834e364eed5e1ac9627abcdafb',
   },
   {
+    fb_page_id: '19850b834e364eed5e1ac9627abcdafb_demo_user_phong',
+    name: 'Chat nội bộ (Anh Phong)',
+    type: 'CHATWORK',
+    org_id: '19850b834e364eed5e1ac9627abcdafb',
+  },
+  {
     fb_page_id: '900112233445566778',
     name: 'Cuốn Sen - Zalo Quản lý',
     type: 'ZALO_PERSONAL',
@@ -686,6 +733,38 @@ const DEMO_PAGES: IPageSummary[] = [
 ]
 
 const DEMO_CONVERSATIONS_BY_PAGE: Record<string, IConversationRecord[]> = {
+  '19850b834e364eed5e1ac9627abcdafb_demo_user_phong': [
+    {
+      fb_page_id: '19850b834e364eed5e1ac9627abcdafb_demo_user_phong',
+      fb_client_id: '19850b834e364eed5e1ac9627abcdafb_demo_staff_tung',
+      client_name: 'Anh Tùng (Quản lý)',
+      is_group: false,
+      platform_type: 'CHATWORK',
+      type: 'PERSONAL',
+      last_message: 'Cần hỗ trợ khách gấp thì báo thẳng sang đây nhé',
+      last_message_time: Date.now() - 90_000,
+    },
+    {
+      fb_page_id: '19850b834e364eed5e1ac9627abcdafb_demo_user_phong',
+      fb_client_id: '19850b834e364eed5e1ac9627abcdafb_demo_staff_linh',
+      client_name: 'Linh (CSKH Ca Sáng)',
+      is_group: false,
+      platform_type: 'CHATWORK',
+      type: 'PERSONAL',
+      last_message: 'Ok anh em đang trực máy ạ',
+      last_message_time: Date.now() - 300_000,
+    },
+    {
+      fb_page_id: '19850b834e364eed5e1ac9627abcdafb_demo_user_phong',
+      fb_client_id: 'cw_group_cskh_01',
+      client_name: 'Nhóm Nội Bộ CSKH & Booking',
+      is_group: true,
+      platform_type: 'CHATWORK',
+      type: 'GROUP',
+      last_message: 'Đã xử lý xong đơn bàn 4 người',
+      last_message_time: Date.now() - 600_000,
+    },
+  ],
   '688349558416282414': [
     {
       fb_page_id: '688349558416282414',
@@ -768,6 +847,8 @@ export function useSendOrgMessage() {
 
   // Dữ liệu gốc từ RETION
   const agent_setting = ref<IPageSetting | null>(null)
+  const current_user_info = ref<ICurrentUserInfo | null>(null)
+  const ensured_chatwork_org_ids = new Set<string>()
   const matched_workflow_name = ref('')
   const matched_tool_config = ref<IToolConfig | null>(null)
   const harness_secrets = ref<IHarnessSecretMeta[]>([])
@@ -994,6 +1075,12 @@ export function useSendOrgMessage() {
       message: {
         text: buildMessageTextTemplate(),
       },
+    }
+
+    // Với Chat nội bộ (Chatwork), gắn kèm `staff_id` của chính trang gửi để hiển thị đúng tên tác giả ở cả 1-1 lẫn nhóm
+    if (SELECTED_PAGE.value?.type === PLATFORM_CHATWORK) {
+      const CHATWORK_USER_ID = parseChatworkPageId(selected_page_id.value)?.user_id
+      if (CHATWORK_USER_ID) BODY_PAYLOAD.staff_id = CHATWORK_USER_ID
     }
 
     const EXISTING_MESSAGE_PROP = (
@@ -1305,6 +1392,31 @@ export function useSendOrgMessage() {
     })
   }
 
+  /** Đảm bảo trang Chatwork của người dùng hiện tại đã khởi tạo trước khi đọc hội thoại/token */
+  async function ensureSelectedChatworkPageReady(
+    target_page_id: string,
+  ): Promise<void> {
+    if (session_state.value.is_demo_mode || !target_page_id) return
+    const MATCH_PAGE = page_records.value.find(
+      page_entry => page_entry.fb_page_id === target_page_id,
+    )
+    if (MATCH_PAGE?.type !== PLATFORM_CHATWORK) return
+    const PARSED = parseChatworkPageId(target_page_id)
+    if (
+      !PARSED ||
+      PARSED.user_id !== current_user_info.value?.user_id ||
+      ensured_chatwork_org_ids.has(PARSED.org_id)
+    )
+      return
+
+    try {
+      await ensureChatworkPage(PARSED.org_id)
+      ensured_chatwork_org_ids.add(PARSED.org_id)
+    } catch (e) {
+      // Không chặn luồng chính nếu trang đã tồn tại sẵn trong DB/cache
+    }
+  }
+
   /** Tải danh sách hội thoại / nhóm cho trang đang chọn (hỗ trợ tải thêm phân trang ES `after`) */
   async function loadConversationsForSelectedPage(
     load_more = false,
@@ -1334,6 +1446,9 @@ export function useSendOrgMessage() {
     }
 
     try {
+      const SELECTED_PLATFORM_TYPE = SELECTED_PAGE.value?.type
+      const IS_CHATWORK_PAGE = SELECTED_PLATFORM_TYPE === PLATFORM_CHATWORK
+
       if (session_state.value.is_demo_mode) {
         await new Promise(resolve =>
           window.setTimeout(resolve, DEMO_NETWORK_DELAY_MS),
@@ -1345,6 +1460,12 @@ export function useSendOrgMessage() {
           conversation_search_keyword.value,
         )
         conversation_records.value = BASE_LIST.filter(conv_entry => {
+          if (
+            IS_CHATWORK_PAGE &&
+            (conv_entry.is_llm ||
+              conv_entry.type === CHATWORK_LLM_CONVERSATION_TYPE)
+          )
+            return false
           if (
             conversation_filter_style.value === 'GROUP' &&
             !conv_entry.is_group
@@ -1365,9 +1486,16 @@ export function useSendOrgMessage() {
         return
       }
 
+      // Trên Chatwork, `FRIEND` lọc chính xác hội thoại cá nhân 1-1 (`is_group: false`), còn `INBOX` lọc theo cờ FB
+      const EFFECTIVE_DISPLAY_STYLE: ConversationDisplayStyle =
+        IS_CHATWORK_PAGE && conversation_filter_style.value === 'INBOX'
+          ? 'FRIEND'
+          : conversation_filter_style.value
+
       const RESULT = await readConversations({
         target_page_id: selected_page_id.value,
-        display_style: conversation_filter_style.value,
+        display_style: EFFECTIVE_DISPLAY_STYLE,
+        platform_type: SELECTED_PLATFORM_TYPE,
         search_keyword: conversation_search_keyword.value,
         skip: load_more ? conversation_records.value.length : 0,
         after: load_more ? conversation_next_after.value : undefined,
@@ -1377,9 +1505,17 @@ export function useSendOrgMessage() {
       // Bỏ qua kết quả cũ nếu người dùng đã gõ từ khoá mới hoặc đổi bộ lọc nhanh hơn
       if (CURRENT_SEQ !== conversation_request_seq) return
 
-      const RAW_ROWS: IConversationRecord[] = isArray(RESULT?.result)
+      const UNFILTERED_ROWS: IConversationRecord[] = isArray(RESULT?.result)
         ? RESULT.result
         : values(RESULT?.conversation || {})
+      // Trên Chatwork ẩn các luồng chat với AI Agent để tránh gửi nhầm thông báo sang bot khác
+      const RAW_ROWS = IS_CHATWORK_PAGE
+        ? UNFILTERED_ROWS.filter(
+            conv_entry =>
+              !conv_entry.is_llm &&
+              conv_entry.type !== CHATWORK_LLM_CONVERSATION_TYPE,
+          )
+        : UNFILTERED_ROWS
 
       const PREV_COUNT = conversation_records.value.length
       const MERGED_ROWS = load_more
@@ -1395,8 +1531,10 @@ export function useSendOrgMessage() {
         isArray(RESULT?.after) && RESULT.after.length ? RESULT.after : undefined
 
       if (
-        RAW_ROWS.length < CONVERSATION_PAGE_LIMIT ||
-        (load_more && MERGED_ROWS.length === PREV_COUNT)
+        UNFILTERED_ROWS.length < CONVERSATION_PAGE_LIMIT ||
+        (load_more &&
+          MERGED_ROWS.length === PREV_COUNT &&
+          !conversation_next_after.value)
       ) {
         has_more_conversations.value = false
       } else if (typeof RESULT?.count === 'number') {
@@ -1404,7 +1542,7 @@ export function useSendOrgMessage() {
       } else {
         has_more_conversations.value =
           Boolean(conversation_next_after.value) ||
-          RAW_ROWS.length >= CONVERSATION_PAGE_LIMIT
+          UNFILTERED_ROWS.length >= CONVERSATION_PAGE_LIMIT
       }
 
       enrichSelectedTargetsFromConversations()
@@ -1501,16 +1639,19 @@ export function useSendOrgMessage() {
       }
 
       const AGENT_ID = session_state.value.agent_id
-      const [AGENT_RES, PAGES_RES, ORGS_RES, SECRETS_RES] = await Promise.all([
-        readPageSetting(AGENT_ID, true),
-        getAvailablePages(),
-        readOrganizations(),
-        listHarnessSecrets(AGENT_ID).catch(() => [] as IHarnessSecretMeta[]),
-      ])
+      const [AGENT_RES, PAGES_RES, ORGS_RES, SECRETS_RES, CURRENT_USER_RES] =
+        await Promise.all([
+          readPageSetting(AGENT_ID, true),
+          getAvailablePages(),
+          readOrganizations(),
+          listHarnessSecrets(AGENT_ID).catch(() => [] as IHarnessSecretMeta[]),
+          readCurrentUser().catch(() => null),
+        ])
 
       agent_setting.value = AGENT_RES
       org_records.value = isArray(ORGS_RES) ? ORGS_RES : []
       harness_secrets.value = isArray(SECRETS_RES) ? SECRETS_RES : []
+      current_user_info.value = CURRENT_USER_RES
 
       const RAW_PAGES = values(PAGES_RES || {}).filter(page_entry =>
         Boolean(page_entry?.fb_page_id),
@@ -1528,14 +1669,22 @@ export function useSendOrgMessage() {
         }
       }
 
-      page_records.value = orderBy(
-        RAW_PAGES.map(page_entry => ({
-          ...page_entry,
-          org_id: map_page_org[page_entry.fb_page_id] || '',
-        })),
-        ['name'],
-        ['asc'],
+      const CHATWORK_PAGES = buildChatworkPagesForUser(
+        org_records.value,
+        current_user_info.value,
       )
+      const MERGED_PAGES = uniqBy(
+        [
+          ...RAW_PAGES.map(page_entry => ({
+            ...page_entry,
+            org_id: map_page_org[page_entry.fb_page_id] || '',
+          })),
+          ...CHATWORK_PAGES,
+        ],
+        'fb_page_id',
+      )
+
+      page_records.value = orderBy(MERGED_PAGES, ['name'], ['asc'])
 
       // Mặc định lọc về tổ chức của trang đang gắn agent (nếu xác định được)
       const CURRENT_SESSION_ORG = map_page_org[session_state.value.page_id]
@@ -1548,10 +1697,47 @@ export function useSendOrgMessage() {
         hydrateFormFromTool(LOCATED.tool_config)
       }
 
+      // Nếu tool đã gắn sẵn 1 trang Chatwork của thành viên khác, nạp thêm thông tin trang để hiển thị đúng
+      if (
+        selected_page_id.value &&
+        !page_records.value.some(
+          page_entry => page_entry.fb_page_id === selected_page_id.value,
+        )
+      ) {
+        const PARSED_SAVED_CW = parseChatworkPageId(selected_page_id.value)
+        if (PARSED_SAVED_CW) {
+          const SAVED_CW_SETTING = await readPageSetting(
+            selected_page_id.value,
+            false,
+          ).catch(() => null)
+          if (SAVED_CW_SETTING?.type === PLATFORM_CHATWORK) {
+            page_records.value = [
+              ...page_records.value,
+              {
+                fb_page_id: selected_page_id.value,
+                name: SAVED_CW_SETTING.name
+                  ? `Chat nội bộ (${SAVED_CW_SETTING.name})`
+                  : selected_page_id.value,
+                type: PLATFORM_CHATWORK,
+                org_id: PARSED_SAVED_CW.org_id,
+              },
+            ]
+          }
+        }
+      }
+
       // Nếu tool đã gắn sẵn 1 trang thuộc org khác thì mở rộng org filter sang org đó
       if (selected_page_id.value) {
-        const SAVED_PAGE_ORG = map_page_org[selected_page_id.value]
+        const SAVED_PAGE_ENTRY = page_records.value.find(
+          page_entry => page_entry.fb_page_id === selected_page_id.value,
+        )
+        const SAVED_PAGE_ORG =
+          map_page_org[selected_page_id.value] || SAVED_PAGE_ENTRY?.org_id
         if (SAVED_PAGE_ORG) selected_org_id.value = SAVED_PAGE_ORG
+        if (SAVED_PAGE_ENTRY?.type === PLATFORM_CHATWORK) {
+          conversation_filter_style.value = 'ALL'
+          await ensureSelectedChatworkPageReady(selected_page_id.value)
+        }
         await Promise.all([
           loadPageToken(),
           loadConversationsForSelectedPage(),
@@ -1573,6 +1759,17 @@ export function useSendOrgMessage() {
     manual_auth_token.value = ''
     has_just_saved.value = false
     last_test_result.value = null
+
+    const NEXT_PAGE = page_records.value.find(
+      page_entry => page_entry.fb_page_id === next_page_id,
+    )
+    if (NEXT_PAGE?.type === PLATFORM_CHATWORK) {
+      conversation_filter_style.value = 'ALL'
+      await ensureSelectedChatworkPageReady(next_page_id)
+    } else if (NEXT_PAGE?.type === PLATFORM_ZALO_PERSONAL) {
+      conversation_filter_style.value = 'GROUP'
+    }
+
     await Promise.all([
       loadPageToken(),
       loadConversationsForSelectedPage(),
@@ -2002,10 +2199,16 @@ export function useSendOrgMessage() {
         return
       }
 
+      const CHATWORK_STAFF_ID =
+        SELECTED_PAGE.value?.type === PLATFORM_CHATWORK
+          ? parseChatworkPageId(selected_page_id.value)?.user_id
+          : undefined
+
       const SEND_RESPONSE = await sendTestMessageViaPublicApi({
         target_page_id: selected_page_id.value,
         client_id: TARGET_ENTRY.client_id,
         is_group: TARGET_ENTRY.is_group,
+        staff_id: CHATWORK_STAFF_ID,
         message_text: PREVIEW_TEXT,
         auth_token: AUTH_TOKEN,
       })

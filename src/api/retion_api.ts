@@ -1,6 +1,7 @@
 import { RETION_HOSTS, TOOL_SEND_MESSAGE_ENDPOINT } from '@/app/hosts'
 import { retionRequest } from '@/api/http_client'
 import type {
+  ICurrentUserInfo,
   IHarnessSecretMeta,
   ILinkOrgResult,
   IMemoryConfig,
@@ -20,7 +21,7 @@ import type {
 export const CONVERSATION_PAGE_LIMIT = 5
 
 /** Bộ lọc kiểu hiển thị hội thoại của n4_service */
-export type ConversationDisplayStyle = 'GROUP' | 'ALL' | 'INBOX'
+export type ConversationDisplayStyle = 'GROUP' | 'ALL' | 'INBOX' | 'FRIEND'
 
 /** Đọc cấu hình của một trang hoặc một trợ lý ảo (truyền `agent_id` vào `page_id`) */
 export async function readPageSetting(
@@ -79,6 +80,25 @@ export async function getAvailablePages(): Promise<Record<string, IPageSummary>>
   })
 }
 
+/** Đọc thông tin tài khoản đang đăng nhập để ghép trang Chat nội bộ (Chatwork) của tổ chức */
+export async function readCurrentUser(): Promise<ICurrentUserInfo> {
+  return retionRequest<ICurrentUserInfo>({
+    url: `${RETION_HOSTS.N4_SERVICE}/app/chatbot_user/read_me_chatbot_user`,
+    body: {},
+  })
+}
+
+/**
+ * Đảm bảo trang Chat nội bộ (`CHATWORK`, mã `<org_id>_<user_id>`) và quyền nhân viên
+ * đã được khởi tạo trước khi tải danh sách hội thoại nội bộ.
+ */
+export async function ensureChatworkPage(org_id: string): Promise<IPageSummary> {
+  return retionRequest<IPageSummary>({
+    url: `${RETION_HOSTS.N4_SERVICE}/app/page/create_page_chatwork`,
+    body: { org_id },
+  })
+}
+
 /** Lấy danh sách các tổ chức mà người dùng tham gia (kèm org_secret_key nếu là ADMIN) */
 export async function readOrganizations(): Promise<IOrgInfo[]> {
   return retionRequest<IOrgInfo[]>({
@@ -113,6 +133,7 @@ export async function getPageDetailsWithStaff(
 export async function readConversations(params: {
   target_page_id: string
   display_style: ConversationDisplayStyle
+  platform_type?: string
   search_keyword?: string
   skip?: number
   after?: unknown[]
@@ -125,6 +146,7 @@ export async function readConversations(params: {
     skip: params.skip ?? 0,
     sort: 'last_message_time:desc',
   }
+  if (params.platform_type) REQUEST_BODY.platform_type = params.platform_type
   const TRIMMED_SEARCH = params.search_keyword?.trim()
   if (TRIMMED_SEARCH) REQUEST_BODY.search = TRIMMED_SEARCH
   if (params.after?.length) REQUEST_BODY.after = params.after

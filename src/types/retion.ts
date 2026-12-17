@@ -81,6 +81,18 @@ export interface IPageSummary {
   org_id?: string
 }
 
+/** Thông tin tài khoản người dùng đang đăng nhập từ /app/chatbot_user/read_me_chatbot_user */
+export interface ICurrentUserInfo {
+  /** ID người dùng RETION (dùng ghép mã trang Chatwork `<org_id>_<user_id>`) */
+  user_id: string
+  /** Họ tên hiển thị */
+  full_name?: string
+  /** Ảnh đại diện người dùng */
+  avatar?: string
+  /** Email đăng nhập */
+  email?: string
+}
+
 /** Thông tin nhân viên thuộc một trang */
 export interface IStaffRecord {
   /** ID người dùng RETION — giá trị truyền vào trường staff_id khi gửi tin */
@@ -119,6 +131,10 @@ export interface IConversationRecord {
   is_group?: boolean
   /** Nền tảng hội thoại */
   platform_type?: string
+  /** Phân loại hội thoại chi tiết trên Chatwork (`PERSONAL`, `GROUP`, `LLM`) */
+  type?: string
+  /** Cờ xác định hội thoại đang trò chuyện với trợ lý ảo AI */
+  is_llm?: boolean
   /** Nội dung tin nhắn gần nhất */
   last_message?: string
   /** Thời điểm tin nhắn gần nhất (ms) */

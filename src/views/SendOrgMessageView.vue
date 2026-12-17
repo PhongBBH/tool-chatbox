@@ -91,7 +91,7 @@ const PLATFORM_BADGE_MAP: Record<string, { label: string; badge_class: string }>
     badge_class: 'bg-pink-50 text-pink-700 border-pink-200/80',
   },
   CHATWORK: {
-    label: 'Chatwork',
+    label: 'Chat nội bộ',
     badge_class: 'bg-rose-50 text-rose-700 border-rose-200/80',
   },
   TIKTOK: {
@@ -262,6 +262,11 @@ const SORTED_VISIBLE_PAGES = computed(() => {
     )
   })
 })
+
+/** Cờ hiển thị ghi chú hữu ích khi đang chọn trang Chat nội bộ RETION (Chatwork) */
+const IS_SELECTED_PAGE_CHATWORK = computed(
+  () => STORE.SELECTED_PAGE.value?.type === 'CHATWORK',
+)
 
 /** Cờ cảnh báo nhẹ khi trang đang chọn không hỗ trợ gửi vào nhóm Zalo (vd WEBSITE, FB_MESS, ZALO_OA) */
 const IS_SELECTED_PAGE_NON_GROUP = computed(() => {
@@ -1012,6 +1017,15 @@ onBeforeUnmount(() => {
               </div>
             </button>
           </div>
+        </div>
+
+        <!-- Ghi chú nhẹ khi đang chọn kênh Chat nội bộ RETION (Chatwork) -->
+        <div
+          v-if="IS_SELECTED_PAGE_CHATWORK"
+          class="mt-3 flex items-start gap-2 rounded-xl border border-rose-200/70 bg-rose-50/50 px-3 py-2 text-xs text-rose-900"
+        >
+          <Info class="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
+          <span class="leading-relaxed">{{ t('page_chatwork_notice') }}</span>
         </div>
 
         <!-- Nhắc nhẹ khi người dùng chọn kênh không hỗ trợ gửi nhóm (vd WEBSITE, Facebook, Zalo OA) -->

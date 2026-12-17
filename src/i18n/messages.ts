@@ -47,8 +47,10 @@ const VI_MESSAGES = {
   page_change_btn: 'Đổi trang',
   page_collapse_btn: 'Thu gọn',
   page_filter_all: 'Tất cả trang',
-  page_filter_group_ready: 'Hỗ trợ nhóm (Zalo / Chatwork)',
-  page_group_recommended: 'Gửi được nhóm',
+  page_filter_group_ready: 'Zalo Cá nhân / Chat nội bộ',
+  page_group_recommended: 'Gửi nhóm & nội bộ',
+  page_chatwork_notice:
+    'Kênh Chat nội bộ RETION hỗ trợ gửi cả Chat 1-1 nhân viên lẫn Nhóm nội bộ trong cùng tổ chức (không giới hạn 24h, không lo spam). Chỉ hiển thị các đoạn chat nội bộ bạn đã từng mở.',
   page_non_group_notice:
     'Kênh này chỉ gửi được tin 1-1 trên đúng kênh đó (không gửi chéo sang nhóm Zalo). Muốn gửi vào nhóm Zalo, hãy chọn trang Zalo Cá nhân.',
   token_ready_short: 'Xác thực gửi tin sẵn sàng',
@@ -234,8 +236,10 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   page_change_btn: 'Change page',
   page_collapse_btn: 'Collapse',
   page_filter_all: 'All pages',
-  page_filter_group_ready: 'Group-capable (Zalo / Chatwork)',
-  page_group_recommended: 'Supports groups',
+  page_filter_group_ready: 'Zalo Personal / Internal Chat',
+  page_group_recommended: 'Groups & Internal',
+  page_chatwork_notice:
+    'RETION Internal Chat supports both 1-on-1 staff chats and internal groups in the same organization (no 24h window or spam limits). Only previously opened internal chats appear below.',
   page_non_group_notice:
     'This channel only supports 1-on-1 messages on the same platform (cannot send to Zalo groups). Pick a Zalo Personal page to notify Zalo groups.',
   token_ready_short: 'Send authentication ready',
