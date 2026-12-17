@@ -62,6 +62,8 @@ const LEGACY_MESSAGE_DESCRIPTIONS = [
   'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin khách đã chốt. Không bịa thêm thông tin.',
   'Nội dung tin nhắn tóm tắt thông tin gửi vào nhóm/hội thoại nội bộ.',
 ]
+const MANAGED_MSG_DESC_PREFIX =
+  'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ'
 const DEFAULT_MESSAGE_DESCRIPTION =
   'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin nhận diện (tên khách, SĐT nếu có, giờ/ngày/số người/sản phẩm/dịch vụ...). Khi CẬP NHẬT hoặc HỦY đơn đã chốt trước đó, BẮT BUỘC ghi rõ nhãn [CẬP NHẬT] hoặc [HỦY] kèm lại đầy đủ thông tin nhận diện đơn để bộ phận nội bộ đối chiếu. TUYỆT ĐỐI không bịa thông tin khách chưa cung cấp.'
 const ALL_ORGS_FILTER = '__ALL__'
@@ -76,11 +78,45 @@ export type TokenSourceKind = 'page_token' | 'org_secret' | 'existing_secret' | 
 /** Chế độ gửi khi chọn từ 2 nhóm trở lên trên cùng 1 trang */
 export type MultiTargetDeliveryMode = 'broadcast' | 'selective'
 
+/** Tập cấu hình các tình huống kích hoạt gửi tin nhắn nội bộ */
+export interface ITriggerSelection {
+  /** Gửi khi khách chốt / cập nhật / hủy đơn hàng hoặc đặt lịch */
+  order_booking: boolean
+  /** Gửi khi AI gắn thẻ hội thoại cần nhân viên hỗ trợ / xử lý */
+  support_label: boolean
+  /** Danh sách tên thẻ cụ thể (phân tách bằng dấu phẩy), bỏ trống = mọi thẻ hỗ trợ */
+  support_label_names: string
+  /** Gửi khi AI dừng trả lời tự động và bàn giao nhân viên */
+  ai_stopped: boolean
+}
+
 const BROADCAST_MARKER = '[CHẾ ĐỘ GỬI ĐỒNG LOẠT]'
 const SELECTIVE_MARKER = '[CHẾ ĐỘ CHỌN LỌC]'
 const ANTI_DUP_DESCRIPTION_PREFIX = '[Chống gửi trùng]'
+const TRIGGER_MARKER_PREFIX = '[Tình huống kích hoạt]'
+const TRIGGER_TOKEN_ORDER = 'Chốt/cập nhật/hủy đơn & đặt lịch'
+const TRIGGER_TOKEN_LABEL = 'AI gắn thẻ hỗ trợ'
+const TRIGGER_LABEL_NAMES_SEP = ' — Thẻ: '
+const TRIGGER_TOKEN_AI_STOPPED = 'AI dừng & chuyển nhân viên'
+const TRIGGER_SEGMENT_DELIMITER = ' | '
+const LOWER_ALPHA_START_CODE = 97
+const MANAGED_AI_ISSUE_RULE_HEADER =
+  'QUY TẮC BẮT BUỘC (THEO TÌNH HUỐNG ĐÃ BẬT):'
+const MANAGED_BASE_DESC_MARKERS = [
+  'Gửi một tin nhắn thông báo vào hội thoại hoặc nhóm chat nội bộ',
+  'Gửi thông báo đơn hàng hoặc đặt bàn vào nhóm chat nội bộ',
+]
+const DEFAULT_ORDER_BASE_DESC = [
+  'Gửi một tin nhắn thông báo vào hội thoại hoặc nhóm chat nội bộ đã được cấu hình sẵn (ví dụ nhóm bếp, nhóm booking).',
+  'QUY TẮC BẮT BUỘC:',
+  '1. CHỈ gọi khi TIN NHẮN MỚI NHẤT của khách vừa xác nhận chốt đơn/đặt lịch mới đầy đủ thông tin, HOẶC khách đã cung cấp RÕ GIÁ TRỊ MỚI CỤ THỂ để thay đổi đơn đã đặt (KHÔNG gọi khi khách mới hỏi "đổi đc kh?" mà chưa nói thông tin mới).',
+  '2. TUYỆT ĐỐI KHÔNG gọi lại nếu nhìn lịch sử hội thoại thấy trợ lý ĐÃ xác nhận đơn/lịch hẹn đó ở lượt trước rồi.',
+  '3. TUYỆT ĐỐI KHÔNG gọi khi tin nhắn mới nhất của khách chỉ là hỏi thông tin, xã giao/kết thúc ("ok", "vâng", "cảm ơn", icon), nội dung không rõ nghĩa hoặc chuỗi số lạ (như "312"), hay câu hỏi không liên quan đến thay đổi đơn.',
+  '4. Mỗi lượt chỉ gọi TỐI ĐA MỘT lần. Nếu kết quả có field "message_id" nghĩa là đã gửi thành công; nếu trả lỗi thì TUYỆT ĐỐI không nói đã báo cho bộ phận liên quan xong.',
+].join('\n')
 const DESCRIPTION_MULTI_BLOCK_REGEX = /\n?\[Chế độ nhiều nhóm:[^\n]*/g
 const DESCRIPTION_ANTI_DUP_BLOCK_REGEX = /\n?\[Chống gửi trùng\][^\n]*/g
+const DESCRIPTION_TRIGGER_BLOCK_REGEX = /\n?\[Tình huống kích hoạt\][^\n]*/g
 const ANTI_DUP_MEMORY_STORE_NAME = 'org_notify_sent'
 const ANTI_DUP_MEMORY_TOOL_NAME = 'memory_org_notify_sent'
 /** Thời gian sống của bộ nhớ chống trùng (30 phút) để khách quen quay lại sau đó vẫn đặt được đơn tương tự */
@@ -120,22 +156,223 @@ const DEFAULT_SHORTTIME_MEMORY_STORAGE: IMemoryStorageConfig = {
   },
 }
 
-/** Gỡ các khối ghi chú tự sinh cũ (chế độ nhiều nhóm & chống gửi trùng) trước khi ghép bản mới */
+/** Chuẩn hoá danh sách tên thẻ hỗ trợ nhập từ ô text (loại ký tự phân tách dòng/cột) */
+function sanitizeSupportLabelNames(raw_labels: string): string {
+  const PARTS = raw_labels
+    .replace(/[\r\n|]+/g, ',')
+    .split(/[,;]+/)
+    .map(label_entry => label_entry.trim())
+    .filter(Boolean)
+  return uniq(PARTS).join(', ')
+}
+
+/** Kiểm tra cấu hình hiện tại có phải chế độ mặc định chỉ chốt đơn / đặt lịch hay không */
+function isOrderBookingOnly(triggers: ITriggerSelection): boolean {
+  return (
+    triggers.order_booking && !triggers.support_label && !triggers.ai_stopped
+  )
+}
+
+/** Kiểm tra đã bật ít nhất 1 tình huống gửi thông báo hay chưa */
+function hasAnyTriggerEnabled(triggers: ITriggerSelection): boolean {
+  return triggers.order_booking || triggers.support_label || triggers.ai_stopped
+}
+
+/** Gỡ các khối ghi chú tự sinh cũ (tình huống, nhiều nhóm & chống gửi trùng) trước khi ghép bản mới */
 function stripManagedDescriptionBlocks(raw_description: string): string {
   return raw_description
     .replace(DESCRIPTION_MULTI_BLOCK_REGEX, '')
     .replace(DESCRIPTION_ANTI_DUP_BLOCK_REGEX, '')
+    .replace(DESCRIPTION_TRIGGER_BLOCK_REGEX, '')
     .trim()
 }
 
+/** Dựng dòng đánh dấu các tình huống kích hoạt (bỏ qua nếu chỉ bật mặc định chốt đơn để giữ nguyên 100% luồng cũ) */
+function buildTriggerMarkerLine(triggers: ITriggerSelection): string {
+  if (isOrderBookingOnly(triggers)) return ''
+  const SEGMENTS: string[] = []
+  if (triggers.order_booking) SEGMENTS.push(TRIGGER_TOKEN_ORDER)
+  if (triggers.support_label) {
+    const CLEAN_LABELS = sanitizeSupportLabelNames(triggers.support_label_names)
+    SEGMENTS.push(
+      CLEAN_LABELS
+        ? `${TRIGGER_TOKEN_LABEL}${TRIGGER_LABEL_NAMES_SEP}${CLEAN_LABELS}`
+        : TRIGGER_TOKEN_LABEL,
+    )
+  }
+  if (triggers.ai_stopped) SEGMENTS.push(TRIGGER_TOKEN_AI_STOPPED)
+  if (!SEGMENTS.length) return ''
+  return `${TRIGGER_MARKER_PREFIX} ${SEGMENTS.join(TRIGGER_SEGMENT_DELIMITER)}`
+}
+
+/** Khôi phục cấu hình tình huống kích hoạt từ `tool.description` đã lưu */
+function parseTriggersFromDescription(
+  raw_description?: string,
+): ITriggerSelection {
+  const DEFAULT_TRIGGERS: ITriggerSelection = {
+    order_booking: true,
+    support_label: false,
+    support_label_names: '',
+    ai_stopped: false,
+  }
+  if (!raw_description) return DEFAULT_TRIGGERS
+  const MATCH = raw_description.match(/^\[Tình huống kích hoạt\]\s*(.+)$/m)
+  if (!MATCH?.[1]) return DEFAULT_TRIGGERS
+
+  const SEGMENTS = MATCH[1]
+    .split('|')
+    .map(segment_text => segment_text.trim())
+    .filter(Boolean)
+
+  const HAS_ORDER = SEGMENTS.includes(TRIGGER_TOKEN_ORDER)
+  const LABEL_SEGMENT = SEGMENTS.find(segment_text =>
+    segment_text.startsWith(TRIGGER_TOKEN_LABEL),
+  )
+  const HAS_LABEL = Boolean(LABEL_SEGMENT)
+  const LABEL_NAMES =
+    LABEL_SEGMENT && LABEL_SEGMENT.includes(TRIGGER_LABEL_NAMES_SEP)
+      ? LABEL_SEGMENT.slice(
+          LABEL_SEGMENT.indexOf(TRIGGER_LABEL_NAMES_SEP) +
+            TRIGGER_LABEL_NAMES_SEP.length,
+        ).trim()
+      : ''
+  const HAS_AI_STOPPED = SEGMENTS.includes(TRIGGER_TOKEN_AI_STOPPED)
+
+  if (!HAS_ORDER && !HAS_LABEL && !HAS_AI_STOPPED) return DEFAULT_TRIGGERS
+  return {
+    order_booking: HAS_ORDER,
+    support_label: HAS_LABEL,
+    support_label_names: LABEL_NAMES,
+    ai_stopped: HAS_AI_STOPPED,
+  }
+}
+
+/** Kiểm tra mô tả nền có phải bản mẫu mặc định của chợ/tool hay người dùng tự viết riêng */
+function isStandardManagedBaseDescription(clean_description: string): boolean {
+  if (!clean_description) return true
+  return MANAGED_BASE_DESC_MARKERS.some(marker_text =>
+    clean_description.includes(marker_text),
+  )
+}
+
+/** Dựng danh sách mô tả ngắn các tình huống cho phép kích hoạt công cụ */
+function buildAllowedTriggerBullets(triggers: ITriggerSelection): string[] {
+  const BULLETS: string[] = []
+  if (triggers.order_booking)
+    BULLETS.push(
+      'khách chốt đơn/lịch ĐỦ thông tin chưa có trong bộ nhớ, nêu RÕ GIÁ TRỊ THAY ĐỔI cụ thể ([CẬP NHẬT]), hoặc xác nhận HỦY HẲN đơn đã chốt ([HỦY])',
+    )
+  if (triggers.support_label) {
+    const CLEAN_LABELS = sanitizeSupportLabelNames(triggers.support_label_names)
+    BULLETS.push(
+      CLEAN_LABELS
+        ? `trợ lý vừa/đang gắn thẻ hỗ trợ (${CLEAN_LABELS}) cho hội thoại này (gọi kèm công cụ gửi tin trong cùng lượt hoặc ngay sau khi gắn thẻ -> ghi nhãn [CẦN HỖ TRỢ] kèm tên thẻ và tóm tắt lý do)`
+        : 'trợ lý vừa/đang gắn thẻ/nhãn cần nhân viên hỗ trợ, khiếu nại hoặc xử lý chuyên sâu cho hội thoại này (gọi kèm công cụ gửi tin trong cùng lượt hoặc ngay sau khi gắn thẻ -> ghi nhãn [CẦN HỖ TRỢ] kèm tên thẻ và tóm tắt lý do)',
+    )
+  }
+  if (triggers.ai_stopped)
+    BULLETS.push(
+      'trợ lý vừa/đang gọi công cụ tạm dừng/tắt AI hoặc chuyển hội thoại cho nhân viên tiếp nhận vì vượt phạm vi hoặc khách yêu cầu gặp nhân viên (gọi kèm công cụ gửi tin trong cùng lượt hoặc ngay sau khi dừng AI -> ghi nhãn [AI TẠM DỪNG] kèm lý do và tóm tắt vấn đề của khách)',
+    )
+  return BULLETS
+}
+
+/** Dựng phần mô tả nền đồng bộ với tình huống đã bật để tránh xung đột với mẫu mặc định trên chợ */
+function buildBaseDescriptionForTriggers(
+  clean_base_desc: string,
+  triggers: ITriggerSelection,
+): string {
+  if (isOrderBookingOnly(triggers)) {
+    if (clean_base_desc.includes(MANAGED_AI_ISSUE_RULE_HEADER))
+      return DEFAULT_ORDER_BASE_DESC
+    return clean_base_desc.replace(
+      /HOẶC yêu cầu thay đổi\/bổ sung thông tin đơn đã đặt\.?/g,
+      'HOẶC khách đã cung cấp RÕ GIÁ TRỊ MỚI CỤ THỂ để thay đổi đơn đã đặt (KHÔNG gọi khi khách mới hỏi "đổi đc kh?" mà chưa nói thông tin mới).',
+    )
+  }
+
+  // Giữ nguyên mô tả tuỳ biến nếu quản trị viên tự viết hoàn toàn khác mẫu chợ
+  if (!isStandardManagedBaseDescription(clean_base_desc)) return clean_base_desc
+
+  const ALLOWED_TEXT = buildAllowedTriggerBullets(triggers)
+    .map(
+      (bullet_text, idx) =>
+        `(${String.fromCharCode(LOWER_ALPHA_START_CODE + idx)}) ${bullet_text}`,
+    )
+    .join('; ')
+
+  return [
+    'Gửi một tin nhắn thông báo vào hội thoại hoặc nhóm chat nội bộ đã được cấu hình sẵn (ví dụ nhóm bếp, nhóm CSKH hoặc nhân viên phụ trách).',
+    MANAGED_AI_ISSUE_RULE_HEADER,
+    `1. CHỈ gọi khi thỏa ít nhất 1 tình huống đang bật: ${ALLOWED_TEXT}.`,
+    '2. TUYỆT ĐỐI KHÔNG gửi lặp lại cùng một sự kiện/đơn đã thông báo ở lượt trước. Ngược lại nếu phát sinh sự kiện MỚI KHÁC (vd trước đã báo đơn, nay gắn thẻ [CẦN HỖ TRỢ] hoặc [AI TẠM DỪNG]) thì ĐƯỢC gọi bình thường.',
+    '3. TUYỆT ĐỐI KHÔNG gọi khi khách chỉ xã giao/kết thúc ("ok", "vâng", "cảm ơn", icon), nội dung không rõ nghĩa, hoặc hỏi thông tin bình thường mà trợ lý tự trả lời được và chưa kích hoạt tình huống nào ở mục 1.',
+    '4. Mỗi lượt chỉ gọi TỐI ĐA MỘT lần. Nếu kết quả có field "message_id" nghĩa là đã gửi thành công; nếu trả lỗi thì TUYỆT ĐỐI không nói đã báo cho bộ phận liên quan xong.',
+  ].join('\n')
+}
+
+/** Dựng mô tả cho tham số `message` khớp với các tình huống đang bật */
+function buildMessageParamDescription(triggers: ITriggerSelection): string {
+  if (isOrderBookingOnly(triggers)) return DEFAULT_MESSAGE_DESCRIPTION
+
+  const FORMAT_PARTS: string[] = []
+  if (triggers.order_booking)
+    FORMAT_PARTS.push(
+      'Đơn/đặt lịch mới hoặc thay đổi: ghi rõ thông tin nhận diện (tên khách, SĐT nếu có, giờ/ngày/số người/sản phẩm/dịch vụ); nếu cập nhật/hủy BẮT BUỘC ghi nhãn [CẬP NHẬT] hoặc [HỦY]',
+    )
+  if (triggers.support_label)
+    FORMAT_PARTS.push(
+      'AI gắn thẻ hỗ trợ: BẮT BUỘC mở đầu bằng nhãn [CẦN HỖ TRỢ], ghi tên thẻ vừa gắn, tên khách/SĐT (nếu có) và tóm tắt ngắn gọn vấn đề cần nhân viên xử lý',
+    )
+  if (triggers.ai_stopped)
+    FORMAT_PARTS.push(
+      'AI dừng trả lời/chuyển nhân viên: BẮT BUỘC mở đầu bằng nhãn [AI TẠM DỪNG], ghi rõ lý do AI dừng, tên khách/SĐT (nếu có) và yêu cầu gần nhất để nhân viên tiếp quản ngay',
+    )
+
+  return `${MANAGED_MSG_DESC_PREFIX}. Trình bày rõ ràng theo đúng tình huống: ${FORMAT_PARTS.join('; ')}. TUYỆT ĐỐI không bịa thông tin khách chưa cung cấp.`
+}
+
 /** Tạo dòng mô tả chống gửi trùng đặt ở ĐẦU `tool.description` để ép model `reasoning_effort: none` đối chiếu bộ nhớ ngay trong `thinking` */
-function buildAntiDupDescriptionLine(): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) TUYỆT ĐỐI KHÔNG gọi khi khách mới HỎI / đang cân nhắc / thiếu thông tin bắt buộc trợ lý còn cần hỏi thêm (vd "đặt bàn 2 người" chưa có giờ, "cho anh đổi giờ đc kh?" chưa nói giờ mới, "hủy có mất phí không?", hoặc hỏi lại/thắc mắc tiện ích kèm số đơn cũ như "bàn 5 người 17h có phòng riêng không?"); (2) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message khớp đơn hiện tại VÀ tin nhắn MỚI NHẤT không đổi/hủy thông tin cụ thể (áp dụng MỌI ngôn ngữ Việt/Anh/teencode/emoji, kể cả câu có chữ "chốt" như "oke chốt vậy nhé", "chốt đơn giúp anh", "chốt nhé", "ok deal", "confirmed", "oke em", "vâng", "cảm ơn", "👍") -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: []; (3) CHỈ gọi khi: (a) khách chốt đơn/lịch ĐỦ thông tin chưa có trong bộ nhớ, (b) khách nêu RÕ GIÁ TRỊ THAY ĐỔI cụ thể (giờ/ngày/số người/SĐT/món mới -> ghi nhãn [CẬP NHẬT] kèm đầy đủ thông tin nhận diện đơn), hoặc (c) khách xác nhận HỦY HẲN đơn đã chốt (-> ghi nhãn [HỦY] kèm đầy đủ thông tin nhận diện đơn).`
+function buildAntiDupDescriptionLine(triggers: ITriggerSelection): string {
+  if (isOrderBookingOnly(triggers))
+    return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) TUYỆT ĐỐI KHÔNG gọi khi khách mới HỎI / đang cân nhắc / thiếu thông tin bắt buộc trợ lý còn cần hỏi thêm (vd "đặt bàn 2 người" chưa có giờ, "cho anh đổi giờ đc kh?" chưa nói giờ mới, "hủy có mất phí không?", hoặc hỏi lại/thắc mắc tiện ích kèm số đơn cũ như "bàn 5 người 17h có phòng riêng không?"); (2) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message khớp đơn hiện tại VÀ tin nhắn MỚI NHẤT không đổi/hủy thông tin cụ thể (áp dụng MỌI ngôn ngữ Việt/Anh/teencode/emoji, kể cả câu có chữ "chốt" như "oke chốt vậy nhé", "chốt đơn giúp anh", "chốt nhé", "ok deal", "confirmed", "oke em", "vâng", "cảm ơn", "👍") -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: []; (3) CHỈ gọi khi: (a) khách chốt đơn/lịch ĐỦ thông tin chưa có trong bộ nhớ, (b) khách nêu RÕ GIÁ TRỊ THAY ĐỔI cụ thể (giờ/ngày/số người/SĐT/món mới -> ghi nhãn [CẬP NHẬT] kèm đầy đủ thông tin nhận diện đơn), hoặc (c) khách xác nhận HỦY HẲN đơn đã chốt (-> ghi nhãn [HỦY] kèm đầy đủ thông tin nhận diện đơn).`
+
+  const PREMATURE_GUARD = triggers.order_booking
+    ? 'khách mới hỏi/thiếu thông tin chốt đơn/hỏi đổi chưa nêu giá trị mới/hỏi lại đơn cũ, hoặc '
+    : ''
+  const ALLOWED_TEXT = buildAllowedTriggerBullets(triggers)
+    .map(
+      (bullet_text, idx) =>
+        `(${String.fromCharCode(LOWER_ALPHA_START_CODE + idx)}) ${bullet_text}`,
+    )
+    .join('; ')
+
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} BẮT BUỘC kiểm tra kết quả nhớ ${ANTI_DUP_MEMORY_TOOL_NAME} ở đầu hội thoại TRƯỚC KHI GỌI và nêu rõ trong "thinking": (1) TUYỆT ĐỐI KHÔNG gọi khi ${PREMATURE_GUARD}khách chỉ xã giao/hỏi đáp bình thường mà chưa phát sinh bất kỳ tình huống nào ở mục (3); (2) Nếu ${ANTI_DUP_MEMORY_TOOL_NAME} ĐÃ có last_sent_message trùng ĐÚNG sự kiện/đơn hiện tại VÀ tin nhắn MỚI NHẤT không phát sinh thay đổi/sự kiện mới (áp dụng MỌI ngôn ngữ Việt/Anh/teencode/emoji, kể cả "oke chốt vậy nhé", "ok deal", "oke em", "vâng", "cảm ơn", "👍") -> ĐÃ GỬI RỒI, BẮT BUỘC trả tools: [] (nhưng nếu phát sinh sự kiện MỚI KHÁC như [CẦN HỖ TRỢ] hoặc [AI TẠM DỪNG] thì vẫn ĐƯỢC gọi); (3) CHỈ gọi khi: ${ALLOWED_TEXT}.`
 }
 
 /** Tạo dòng nhắc đối chiếu bộ nhớ gắn vào `workflow.instruction` để đồng bộ với mô tả tool */
-function buildWorkflowAntiDupLine(composite_tool_name: string): string {
-  return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message và ghi vào "thinking": (1) Khách mới hỏi/thiếu thông tin/hỏi đổi chưa có giá trị mới/hỏi lại đơn cũ -> tools: []; (2) Đơn đã trùng last_sent_message và khách không đổi/hủy gì (mọi ngôn ngữ Việt/Anh/teencode/emoji, kể cả "oke chốt vậy nhé", "ok deal", "oke em", "cảm ơn") -> tools: []; (3) Chỉ gọi khi chốt đủ thông tin mới, đổi giá trị cụ thể ([CẬP NHẬT]), hoặc xác nhận hủy hẳn ([HỦY]).`
+function buildWorkflowAntiDupLine(
+  composite_tool_name: string,
+  triggers: ITriggerSelection,
+): string {
+  if (isOrderBookingOnly(triggers))
+    return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message và ghi vào "thinking": (1) Khách mới hỏi/thiếu thông tin/hỏi đổi chưa có giá trị mới/hỏi lại đơn cũ -> tools: []; (2) Đơn đã trùng last_sent_message và khách không đổi/hủy gì (mọi ngôn ngữ Việt/Anh/teencode/emoji, kể cả "oke chốt vậy nhé", "ok deal", "oke em", "cảm ơn") -> tools: []; (3) Chỉ gọi khi chốt đủ thông tin mới, đổi giá trị cụ thể ([CẬP NHẬT]), hoặc xác nhận hủy hẳn ([HỦY]).`
+
+  const SHORT_CASES: string[] = []
+  if (triggers.order_booking)
+    SHORT_CASES.push('chốt đủ đơn/lịch mới, đổi giá trị cụ thể ([CẬP NHẬT]) hoặc hủy hẳn ([HỦY])')
+  if (triggers.support_label) {
+    const CLEAN_LABELS = sanitizeSupportLabelNames(triggers.support_label_names)
+    SHORT_CASES.push(
+      CLEAN_LABELS
+        ? `AI gắn thẻ hỗ trợ (${CLEAN_LABELS}) -> [CẦN HỖ TRỢ]`
+        : 'AI gắn thẻ cần nhân viên hỗ trợ -> [CẦN HỖ TRỢ]',
+    )
+  }
+  if (triggers.ai_stopped)
+    SHORT_CASES.push('AI dừng/tắt trả lời tự động để chuyển nhân viên -> [AI TẠM DỪNG]')
+
+  return `${ANTI_DUP_DESCRIPTION_PREFIX} Trước khi gọi ${composite_tool_name}, PHẢI đối chiếu ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message và ghi vào "thinking": (1) Xã giao/hỏi thông tin bình thường chưa thỏa tình huống bật -> tools: []; (2) Sự kiện đã trùng last_sent_message và không có diễn biến mới -> tools: [] (sự kiện mới khác loại vẫn được gửi); (3) Chỉ gọi khi: ${SHORT_CASES.join('; ')}.`
 }
 
 /** Kiểm tra một đối tượng `storage` có đủ 3 endpoint đọc/ghi/xoá hợp lệ hay không */
@@ -194,12 +431,17 @@ function buildWritersForTools(
   return WRITERS
 }
 
-/** Gom tất cả tên ghép `<workflow>_<tool>` đang bật của công cụ gửi tin trong trợ lý để không bị ghi đè khi cài ở nhiều quy trình */
-function collectActiveOrgMsgCompositeNames(
+/** Gom tất cả tên ghép `<workflow>_<tool>` đang bật và tổng hợp các tình huống kích hoạt trên toàn trợ lý */
+function collectActiveOrgMsgToolsMeta(
   workflows: IWorkflowConfig[],
   target_tool_name: string,
-): string[] {
+): { composite_tool_names: string[]; merged_triggers: ITriggerSelection } {
   const FOUND_NAMES: string[] = []
+  let has_any_order = false
+  let has_any_label = false
+  let has_any_ai_stopped = false
+  const ALL_LABEL_NAMES: string[] = []
+
   for (const WF_ENTRY of workflows) {
     if (WF_ENTRY.is_active === false || !isArray(WF_ENTRY.tools)) continue
     for (const TOOL_ENTRY of WF_ENTRY.tools) {
@@ -212,18 +454,58 @@ function collectActiveOrgMsgCompositeNames(
         ? `${WF_ENTRY.name}_${TOOL_ENTRY.name}`
         : TOOL_ENTRY.name
       FOUND_NAMES.push(COMPOSITE)
+
+      const PARSED_TRIGGERS = parseTriggersFromDescription(TOOL_ENTRY.description)
+      if (PARSED_TRIGGERS.order_booking) has_any_order = true
+      if (PARSED_TRIGGERS.support_label) {
+        has_any_label = true
+        if (PARSED_TRIGGERS.support_label_names)
+          ALL_LABEL_NAMES.push(PARSED_TRIGGERS.support_label_names)
+      }
+      if (PARSED_TRIGGERS.ai_stopped) has_any_ai_stopped = true
     }
   }
-  return uniq(FOUND_NAMES)
+
+  const HAS_ANY_FOUND = has_any_order || has_any_label || has_any_ai_stopped
+  return {
+    composite_tool_names: uniq(FOUND_NAMES),
+    merged_triggers: HAS_ANY_FOUND
+      ? {
+          order_booking: has_any_order,
+          support_label: has_any_label,
+          support_label_names: sanitizeSupportLabelNames(
+            ALL_LABEL_NAMES.join(', '),
+          ),
+          ai_stopped: has_any_ai_stopped,
+        }
+      : {
+          order_booking: true,
+          support_label: false,
+          support_label_names: '',
+          ai_stopped: false,
+        },
+  }
 }
 
 /** Dựng cấu hình kho nhớ chống gửi trùng (TTL 30 phút) hỗ trợ 1 hoặc nhiều quy trình cùng dùng công cụ này */
 function buildAntiDupMemoryStore(params: {
   composite_tool_names: string[]
   storage: IMemoryStorageConfig
+  merged_triggers?: ITriggerSelection
 }): IMemoryStoreConfig {
   const CLEAN_NAMES = uniq(params.composite_tool_names.filter(Boolean))
   const TOOLS_LABEL = CLEAN_NAMES.join(' / ') || 'send_org_msg'
+  const EFFECTIVE_TRIGGERS: ITriggerSelection = params.merged_triggers || {
+    order_booking: true,
+    support_label: false,
+    support_label_names: '',
+    ai_stopped: false,
+  }
+
+  const MEMORY_TOOL_DESC = isOrderBookingOnly(EFFECTIVE_TRIGGERS)
+    ? `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG ở các lượt TRƯỚC (tự hết hạn sau 30 phút) — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: (1) Khách mới hỏi, thiếu thông tin bắt buộc, hỏi ý định đổi ('đổi giờ đc kh?') chưa nói giá trị mới, hỏi chính sách hủy, hoặc hỏi lại/thắc mắc tiện ích kèm số đơn cũ -> KHÔNG gọi ${TOOLS_LABEL}; (2) Đơn trùng last_sent_message và tin nhắn MỚI NHẤT không đổi/hủy cụ thể (mọi ngôn ngữ Việt/Anh/teencode/emoji, kể cả 'oke chốt vậy nhé', 'chốt nhé', 'ok deal', 'confirmed', 'oke em', 'cảm ơn', '👍') -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${TOOLS_LABEL}; (3) CHỈ gọi ${TOOLS_LABEL} khi có đơn mới đủ thông tin, khách nêu rõ giá trị thay đổi cụ thể ([CẬP NHẬT]), hoặc xác nhận hủy hẳn đơn đã chốt ([HỦY]).`
+    : `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG ở các lượt TRƯỚC (tự hết hạn sau 30 phút) — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: (1) Xã giao/hỏi thông tin bình thường chưa thỏa tình huống kích hoạt của công cụ -> KHÔNG gọi ${TOOLS_LABEL}; (2) Sự kiện hoặc đơn hiện tại TRÙNG với last_sent_message và tin nhắn MỚI NHẤT không có thay đổi/sự kiện mới (mọi ngôn ngữ Việt/Anh/teencode/emoji, kể cả 'oke chốt vậy nhé', 'ok deal', 'oke em', 'cảm ơn', '👍') -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${TOOLS_LABEL}; (3) ĐƯỢC gọi ${TOOLS_LABEL} khi phát sinh thông tin/sự kiện MỚI KHÁC khớp quy tắc đang bật của từng công cụ (${buildAllowedTriggerBullets(EFFECTIVE_TRIGGERS).join('; ')}).`
+
   return {
     is_active: true,
     name: ANTI_DUP_MEMORY_STORE_NAME,
@@ -235,7 +517,7 @@ function buildAntiDupMemoryStore(params: {
     as_tool: {
       is_active: true,
       name: ANTI_DUP_MEMORY_TOOL_NAME,
-      description: `Nội dung thông báo nội bộ ĐÃ GỬI THÀNH CÔNG ở các lượt TRƯỚC (tự hết hạn sau 30 phút) — ĐÃ nằm sẵn ở đầu hội thoại. Đây KHÔNG phải công cụ để gọi: KHÔNG gọi tool này, đọc thẳng kết quả có sẵn. QUY TẮC CHỐNG GỬI TRÙNG: (1) Khách mới hỏi, thiếu thông tin bắt buộc, hỏi ý định đổi ('đổi giờ đc kh?') chưa nói giá trị mới, hỏi chính sách hủy, hoặc hỏi lại/thắc mắc tiện ích kèm số đơn cũ -> KHÔNG gọi ${TOOLS_LABEL}; (2) Đơn trùng last_sent_message và tin nhắn MỚI NHẤT không đổi/hủy cụ thể (mọi ngôn ngữ Việt/Anh/teencode/emoji, kể cả 'oke chốt vậy nhé', 'chốt nhé', 'ok deal', 'confirmed', 'oke em', 'cảm ơn', '👍') -> ĐÃ GỬI RỒI, TUYỆT ĐỐI KHÔNG gọi ${TOOLS_LABEL}; (3) CHỈ gọi ${TOOLS_LABEL} khi có đơn mới đủ thông tin, khách nêu rõ giá trị thay đổi cụ thể ([CẬP NHẬT]), hoặc xác nhận hủy hẳn đơn đã chốt ([HỦY]).`,
+      description: MEMORY_TOOL_DESC,
       targets: ['classify', 'responder'],
       keys: ['last_sent_message', 'last_sent_message_id'],
     },
@@ -251,6 +533,7 @@ function buildNextAgentMemory(params: {
   existing_memory?: IMemoryConfig
   composite_tool_name: string
   active_composite_tool_names: string[]
+  merged_triggers?: ITriggerSelection
   is_enabled: boolean
   resolved_storage: IMemoryStorageConfig
 }): IMemoryConfig | undefined {
@@ -286,6 +569,7 @@ function buildNextAgentMemory(params: {
         storage: hasValidMemoryStorage(EXISTING_STORE?.storage)
           ? EXISTING_STORE.storage
           : params.resolved_storage,
+        merged_triggers: params.merged_triggers,
       })
     } else {
       STORES_CLONE[EXISTING_INDEX] = {
@@ -306,6 +590,7 @@ function buildNextAgentMemory(params: {
   const MANAGED_STORE = buildAntiDupMemoryStore({
     composite_tool_names: NEXT_TRACKED_TOOLS,
     storage: params.resolved_storage,
+    merged_triggers: params.merged_triggers,
   })
   if (EXISTING_INDEX >= 0) STORES_CLONE[EXISTING_INDEX] = MANAGED_STORE
   else STORES_CLONE.push(MANAGED_STORE)
@@ -502,6 +787,10 @@ export function useSendOrgMessage() {
   const conversation_search_keyword = ref('')
   const selected_targets = ref<ITargetDestination[]>([])
   const multi_target_mode = ref<MultiTargetDeliveryMode>('broadcast')
+  const trigger_order_booking = ref(true)
+  const trigger_support_label = ref(false)
+  const support_label_names = ref('')
+  const trigger_ai_stopped = ref(false)
   const append_client_id = ref(false)
   const append_chat_link = ref(false)
   const chat_link_template = ref(DEFAULT_CHAT_LINK_TEMPLATE)
@@ -621,13 +910,35 @@ export function useSendOrgMessage() {
     return GROUP_FLAGS.size > 1
   })
 
+  /** Tập tình huống kích hoạt hiện đang chọn trên form */
+  const CURRENT_TRIGGERS = computed<ITriggerSelection>(() => ({
+    order_booking: trigger_order_booking.value,
+    support_label: trigger_support_label.value,
+    support_label_names: support_label_names.value,
+    ai_stopped: trigger_ai_stopped.value,
+  }))
+
+  /** Cờ xác định có ít nhất 1 tình huống gửi thông báo được bật hay không */
+  const HAS_ANY_TRIGGER = computed(() =>
+    hasAnyTriggerEnabled(CURRENT_TRIGGERS.value),
+  )
+
+  /** Cờ xác định có đang bật tình huống báo hỗ trợ (gắn thẻ / dừng AI) hay không */
+  const HAS_AI_ISSUE_TRIGGERS = computed(
+    () => trigger_support_label.value || trigger_ai_stopped.value,
+  )
+
   /** Cờ xác định công cụ đã cấu hình đầy đủ hay chưa */
   const CONFIG_STATUS = computed<
     'ready' | 'missing_secret' | 'incomplete' | 'tool_not_found'
   >(() => {
     if (!session_state.value.is_demo_mode && !matched_tool_config.value)
       return 'tool_not_found'
-    if (!selected_page_id.value || !selected_targets.value.length)
+    if (
+      !selected_page_id.value ||
+      !selected_targets.value.length ||
+      !HAS_ANY_TRIGGER.value
+    )
       return 'incomplete'
     if (
       !IS_SECRET_PRESENT_IN_AGENT.value &&
@@ -692,25 +1003,29 @@ export function useSendOrgMessage() {
       typeof EXISTING_MESSAGE_PROP?.description === 'string'
         ? EXISTING_MESSAGE_PROP.description.trim()
         : ''
+    const TRIGGERS = CURRENT_TRIGGERS.value
     const SHOULD_UPGRADE_MSG_DESC =
       !EXISTING_MSG_DESC ||
-      LEGACY_MESSAGE_DESCRIPTIONS.includes(EXISTING_MSG_DESC)
+      LEGACY_MESSAGE_DESCRIPTIONS.includes(EXISTING_MSG_DESC) ||
+      EXISTING_MSG_DESC.startsWith(MANAGED_MSG_DESC_PREFIX)
 
     const MESSAGE_SCHEMA = SHOULD_UPGRADE_MSG_DESC
       ? {
           ...(EXISTING_MESSAGE_PROP || {}),
           type: 'string',
-          description: DEFAULT_MESSAGE_DESCRIPTION,
+          description: buildMessageParamDescription(TRIGGERS),
         }
       : EXISTING_MESSAGE_PROP
 
-    const CLEAN_BASE_DESC = stripManagedDescriptionBlocks(
+    const RAW_CLEAN_DESC = stripManagedDescriptionBlocks(
       BASE_TOOL.description || '',
-    ).replace(
-      /HOẶC yêu cầu thay đổi\/bổ sung thông tin đơn đã đặt\.?/g,
-      'HOẶC khách đã cung cấp RÕ GIÁ TRỊ MỚI CỤ THỂ để thay đổi đơn đã đặt (KHÔNG gọi khi khách mới hỏi "đổi đc kh?" mà chưa nói thông tin mới).',
     )
-    const ANTI_DUP_LINE = buildAntiDupDescriptionLine()
+    const CLEAN_BASE_DESC = buildBaseDescriptionForTriggers(
+      RAW_CLEAN_DESC,
+      TRIGGERS,
+    )
+    const ANTI_DUP_LINE = buildAntiDupDescriptionLine(TRIGGERS)
+    const TRIGGER_MARKER_LINE = buildTriggerMarkerLine(TRIGGERS)
 
     if (IS_MULTI_TARGET_MODE.value) {
       const IS_BROADCAST = multi_target_mode.value === 'broadcast'
@@ -734,6 +1049,7 @@ export function useSendOrgMessage() {
         const BROADCAST_GUARD = ` (và CHƯA trùng ${ANTI_DUP_MEMORY_TOOL_NAME}.last_sent_message)`
         BASE_TOOL.description = [
           ANTI_DUP_LINE,
+          TRIGGER_MARKER_LINE,
           NORMALIZED_DESC,
           `[Chế độ nhiều nhóm: GỬI ĐỒNG LOẠT] Khi cần thông báo${BROADCAST_GUARD}, BẮT BUỘC gọi công cụ này cho TẤT CẢ ${selected_targets.value.length} nhóm trong danh sách client_id (mỗi nhóm đúng 1 lần trong cùng 1 lượt).`,
         ]
@@ -773,6 +1089,7 @@ export function useSendOrgMessage() {
 
         BASE_TOOL.description = [
           ANTI_DUP_LINE,
+          TRIGGER_MARKER_LINE,
           NORMALIZED_DESC,
           '[Chế độ nhiều nhóm: CHỌN LỌC] Chỉ chọn đúng nhóm phù hợp với quy tắc của từng client_id.',
         ]
@@ -799,7 +1116,7 @@ export function useSendOrgMessage() {
         }
       }
     } else {
-      BASE_TOOL.description = [ANTI_DUP_LINE, CLEAN_BASE_DESC]
+      BASE_TOOL.description = [ANTI_DUP_LINE, TRIGGER_MARKER_LINE, CLEAN_BASE_DESC]
         .filter(Boolean)
         .join('\n')
       BASE_TOOL.params = {
@@ -886,6 +1203,15 @@ export function useSendOrgMessage() {
       tool_config.request?.headers?.Authorization,
     )
     selected_page_id.value = SAVED_PAGE_ID
+
+    // Khôi phục tình huống kích hoạt từ mô tả công cụ (mặc định giữ nguyên chỉ chốt đơn / đặt lịch)
+    const RESTORED_TRIGGERS = parseTriggersFromDescription(
+      tool_config.description,
+    )
+    trigger_order_booking.value = RESTORED_TRIGGERS.order_booking
+    trigger_support_label.value = RESTORED_TRIGGERS.support_label
+    support_label_names.value = RESTORED_TRIGGERS.support_label_names
+    trigger_ai_stopped.value = RESTORED_TRIGGERS.ai_stopped
 
     // Khôi phục tuỳ chọn tự động đính kèm User Id / Link chat từ template message.text
     const SAVED_MESSAGE_OBJ = BODY.message as
@@ -1399,6 +1725,12 @@ export function useSendOrgMessage() {
       return false
     }
 
+    if (!HAS_ANY_TRIGGER.value) {
+      save_error_message.value = t('toast_need_trigger')
+      showToast(t('toast_need_trigger'), 'warning')
+      return false
+    }
+
     if (selected_targets.value.length > MAX_SELECTED_TARGETS) {
       save_error_message.value = t('conv_limit_exceeded_toast')
       showToast(t('conv_limit_exceeded_toast'), 'warning')
@@ -1446,6 +1778,7 @@ export function useSendOrgMessage() {
           existing_memory: agent_setting.value?.ai_agent_memory,
           composite_tool_name: DEMO_COMPOSITE,
           active_composite_tool_names: [DEMO_COMPOSITE],
+          merged_triggers: CURRENT_TRIGGERS.value,
           is_enabled: true,
           resolved_storage: DEFAULT_SHORTTIME_MEMORY_STORAGE,
         })
@@ -1528,7 +1861,7 @@ export function useSendOrgMessage() {
             : TARGET_TOOL_NAME
           WORKFLOW_ENTRY.instruction = [
             CLEAN_WF_INSTRUCTION,
-            buildWorkflowAntiDupLine(WF_COMPOSITE_NAME),
+            buildWorkflowAntiDupLine(WF_COMPOSITE_NAME, CURRENT_TRIGGERS.value),
           ]
             .filter(Boolean)
             .join('\n')
@@ -1568,14 +1901,15 @@ export function useSendOrgMessage() {
         if (DEFAULT_STORAGE) resolved_memory_storage = DEFAULT_STORAGE
       }
 
-      const ACTIVE_COMPOSITE_NAMES = collectActiveOrgMsgCompositeNames(
+      const ACTIVE_TOOLS_META = collectActiveOrgMsgToolsMeta(
         WORKFLOWS_CLONE,
         TARGET_TOOL_NAME,
       )
       const NEXT_AGENT_MEMORY = buildNextAgentMemory({
         existing_memory: FRESH_AGENT?.ai_agent_memory,
         composite_tool_name: COMPOSITE_TOOL_NAME,
-        active_composite_tool_names: ACTIVE_COMPOSITE_NAMES,
+        active_composite_tool_names: ACTIVE_TOOLS_META.composite_tool_names,
+        merged_triggers: ACTIVE_TOOLS_META.merged_triggers,
         is_enabled: true,
         resolved_storage: resolved_memory_storage,
       })
@@ -1744,6 +2078,10 @@ export function useSendOrgMessage() {
     conversation_search_keyword,
     selected_targets,
     multi_target_mode,
+    trigger_order_booking,
+    trigger_support_label,
+    support_label_names,
+    trigger_ai_stopped,
     append_client_id,
     append_chat_link,
     chat_link_template,
@@ -1769,6 +2107,9 @@ export function useSendOrgMessage() {
     IS_TARGET_LIMIT_REACHED,
     SHOW_ANTI_LOOP_WARNING,
     HAS_MIXED_ZALO_TARGET_TYPES,
+    CURRENT_TRIGGERS,
+    HAS_ANY_TRIGGER,
+    HAS_AI_ISSUE_TRIGGERS,
     CONFIG_STATUS,
     GENERATED_TOOL_PATCH,
 

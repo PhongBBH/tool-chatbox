@@ -97,7 +97,7 @@ const VI_MESSAGES = {
     'Mô tả ngắn gọn khi nào AI cần gửi tin vào từng nhóm. AI sẽ đọc mô tả này để chọn đúng client_id.',
   multi_mode_broadcast: 'Gửi đồng loạt tất cả nhóm',
   multi_mode_broadcast_desc:
-    'Mặc định — không cần nhập gì thêm. Khi chốt đơn/lịch hẹn, AI sẽ tự động gửi đủ vào tất cả các nhóm đã chọn bên dưới.',
+    'Mặc định — không cần nhập gì thêm. Khi phát sinh thông báo, AI sẽ tự động gửi đủ vào tất cả các nhóm đã chọn bên dưới.',
   multi_mode_selective: 'Gửi chọn lọc theo tình huống',
   multi_mode_selective_desc:
     'Nhập điều kiện cho từng nhóm để AI tự phân loại gửi đúng nhóm tương ứng.',
@@ -105,9 +105,32 @@ const VI_MESSAGES = {
     'Ví dụ: Gửi khi khách đã chốt đặt bàn hoặc chốt món...',
   quick_rule_booking: 'Khi khách chốt đặt bàn / đặt món',
   quick_rule_support: 'Khi khách khiếu nại / cần nhân viên xử lý',
-  quick_rule_broadcast: 'Gửi đồng loạt cùng các nhóm khác khi chốt đơn',
+  quick_rule_ai_issue: 'Khi AI gắn thẻ hỗ trợ hoặc dừng chuyển nhân viên',
+  quick_rule_broadcast: 'Gửi đồng loạt cùng các nhóm khác khi có thông báo',
 
-  appendix_title: '3. Tự động đính kèm thông tin khách (không bắt buộc)',
+  step3_triggers_title: '3. Tình huống gửi thông báo',
+  step3_triggers_desc:
+    'Chọn các sự kiện AI sẽ tự động gửi tin nhắn sang nhóm hoặc nhân viên nội bộ đã chọn.',
+  trigger_order_label: 'Chốt / cập nhật / hủy đơn & đặt lịch',
+  trigger_order_desc:
+    'Gửi khi khách chốt đủ thông tin mới, nêu rõ giá trị thay đổi hoặc xác nhận hủy đơn.',
+  trigger_label_label: 'Khi AI gắn thẻ cần nhân viên hỗ trợ',
+  trigger_label_desc:
+    'Gửi cảnh báo kèm tóm tắt ngay khi AI gắn thẻ hỗ trợ, khiếu nại hoặc xử lý chuyên sâu.',
+  trigger_label_names_label: 'Tên thẻ cụ thể (không bắt buộc)',
+  trigger_label_names_placeholder:
+    'Ví dụ: Cần nhân viên hỗ trợ, Khiếu nại, Khách VIP',
+  trigger_label_names_hint:
+    'Bỏ trống để báo với mọi thẻ hỗ trợ. Nhập nhiều tên thẻ cách nhau bằng dấu phẩy.',
+  trigger_stop_label: 'Khi AI dừng trả lời & chuyển nhân viên',
+  trigger_stop_desc:
+    'Gửi cảnh báo ngay khi AI chủ động dừng trả lời tự động để nhân viên vào tiếp quản.',
+  trigger_ai_issue_note:
+    'Lưu ý: Chỉ áp dụng khi AI chủ động gọi công cụ gắn thẻ hoặc dừng AI (cần bật sẵn công cụ tương ứng trong trợ lý). Lỗi hệ thống hoặc thao tác tắt AI thủ công sẽ chưa tự kích hoạt.',
+  trigger_none_warning:
+    'Vui lòng bật ít nhất 1 tình huống gửi thông báo trước khi lưu.',
+
+  appendix_title: '4. Tự động đính kèm thông tin khách (không bắt buộc)',
   appendix_desc:
     'Hệ thống RETION tự điền trực tiếp từ ngữ cảnh hội thoại thật — AI không cần đoán hay bịa.',
   appendix_client_id_label: 'Đính kèm User ID khách hàng ({{ctx.client_id}})',
@@ -125,6 +148,11 @@ const VI_MESSAGES = {
   preview_default_target: 'Nhóm nội bộ',
   preview_sent_status: 'Đã gửi',
   preview_sample_body: 'Đặt bàn mới: Anh Phong — 4 người, 19h tối nay, SĐT 0912345678.',
+  preview_sample_label:
+    '[CẦN HỖ TRỢ] Thẻ "{tag}" — Anh Phong cần nhân viên kiểm tra thông tin và hỗ trợ gấp.',
+  preview_sample_label_default_tag: 'Cần nhân viên hỗ trợ',
+  preview_sample_stop:
+    '[AI TẠM DỪNG] Anh Phong yêu cầu gặp nhân viên trực tiếp để trao đổi chi tiết, mời bộ phận tiếp quản.',
   action_saved_flash: 'Đã lưu',
   summary_target_unit: 'đích nhận',
   loading_config: 'Đang tải cấu hình...',
@@ -159,6 +187,7 @@ const VI_MESSAGES = {
     'Lưu ý tạm thời: hãy đóng và mở lại cửa sổ Trợ lý ảo (hoặc tải lại trang) trước khi bật/tắt công tắc hay chỉnh công cụ khác để màn hình bên ngoài không ghi đè lại cài đặt cũ.',
   toast_sync_success: 'Đã đồng bộ khoá bí mật vào Agent Secret Store.',
   toast_need_page_and_target: 'Vui lòng chọn Trang gửi tin và ít nhất 1 đích nhận.',
+  toast_need_trigger: 'Vui lòng bật ít nhất 1 tình huống gửi thông báo.',
   toast_need_token:
     'Chưa có token xác thực cho trang này. Hãy nhập token thủ công hoặc liên hệ Admin tổ chức.',
   toast_need_purpose:
@@ -255,7 +284,7 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
     'Describe when AI should notify each group. The model reads these rules to pick the matching client_id.',
   multi_mode_broadcast: 'Broadcast to all selected groups',
   multi_mode_broadcast_desc:
-    'Default — no rules required. AI automatically sends the notification to every selected group below.',
+    'Default — no rules required. Whenever a notification triggers, AI sends it to every selected group below.',
   multi_mode_selective: 'Route selectively by rule',
   multi_mode_selective_desc:
     'Add a short rule per group so AI picks the matching group for each situation.',
@@ -263,9 +292,32 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
     'Example: Send when customer confirms a table booking or order...',
   quick_rule_booking: 'When customer confirms booking / order',
   quick_rule_support: 'When customer complains / needs human help',
-  quick_rule_broadcast: 'Send alongside other groups on confirmed order',
+  quick_rule_ai_issue: 'When AI adds support tag or pauses for handoff',
+  quick_rule_broadcast: 'Send alongside other groups whenever notified',
 
-  appendix_title: '3. Auto-append customer info (optional)',
+  step3_triggers_title: '3. Notification Triggers',
+  step3_triggers_desc:
+    'Choose which events prompt the AI to automatically notify your selected internal group or staff.',
+  trigger_order_label: 'Order / booking confirmed, updated, or cancelled',
+  trigger_order_desc:
+    'Send when a customer confirms complete details, gives a concrete update, or cancels.',
+  trigger_label_label: 'When AI applies a human-support tag',
+  trigger_label_desc:
+    'Send an alert with a summary as soon as AI tags a conversation as needing staff support.',
+  trigger_label_names_label: 'Specific tag names (optional)',
+  trigger_label_names_placeholder:
+    'e.g. Needs Human Support, Complaint, VIP',
+  trigger_label_names_hint:
+    'Leave empty to trigger on any support tag. Separate multiple tag names with commas.',
+  trigger_stop_label: 'When AI pauses & hands off to staff',
+  trigger_stop_desc:
+    'Send an alert immediately when AI actively stops replying so a staff member can take over.',
+  trigger_ai_issue_note:
+    'Note: Works when AI actively invokes a tagging or stop-AI tool (ensure those tools are enabled on this agent). System errors or manual AI pauses do not trigger this tool.',
+  trigger_none_warning:
+    'Please enable at least 1 notification trigger before saving.',
+
+  appendix_title: '4. Auto-append customer info (optional)',
   appendix_desc:
     'Filled automatically by RETION Harness from real conversation context — the AI never guesses.',
   appendix_client_id_label: 'Append customer User ID ({{ctx.client_id}})',
@@ -283,6 +335,11 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   preview_default_target: 'Internal group',
   preview_sent_status: 'Delivered',
   preview_sample_body: 'New booking: Alex — 4 guests, 7:00 PM tonight, Tel 0912345678.',
+  preview_sample_label:
+    '[NEEDS SUPPORT] Tag "{tag}" — Alex needs staff assistance to verify details urgently.',
+  preview_sample_label_default_tag: 'Needs Human Support',
+  preview_sample_stop:
+    '[AI PAUSED] Alex requested a live staff member to discuss specific details; ready for takeover.',
   action_saved_flash: 'Saved',
   summary_target_unit: 'targets',
   loading_config: 'Loading configuration...',
@@ -318,6 +375,7 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   toast_sync_success: 'Secret key synced to Agent Secret Store.',
   toast_need_page_and_target:
     'Please select a Sender Page and at least 1 destination.',
+  toast_need_trigger: 'Please enable at least 1 notification trigger.',
   toast_need_token:
     'No auth token available for this page. Paste one manually or contact an Org Admin.',
   toast_need_purpose:

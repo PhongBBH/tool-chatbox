@@ -9,10 +9,12 @@ import {
   ChevronDown,
   Code2,
   Copy,
+  Info,
   KeyRound,
   Link2,
   Loader2,
   MessageSquare,
+  PauseCircle,
   Plus,
   Radio,
   RefreshCw,
@@ -20,8 +22,10 @@ import {
   Search,
   Send,
   ShieldAlert,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  Tag,
   Users,
   X,
 } from 'lucide-vue-next'
@@ -305,6 +309,21 @@ const PREVIEW_TIME_TEXT = computed(() => {
   const HOURS = String(NOW.getHours()).padStart(2, '0')
   const MINUTES = String(NOW.getMinutes()).padStart(2, '0')
   return `${HOURS}:${MINUTES}`
+})
+
+/** Nội dung mẫu trên bong bóng xem trước khớp với tình huống kích hoạt đang bật */
+const PREVIEW_SAMPLE_TEXT = computed(() => {
+  if (STORE.trigger_order_booking.value) return t('preview_sample_body')
+  if (STORE.trigger_support_label.value) {
+    const FIRST_TAG =
+      STORE.support_label_names.value
+        .split(/[,;]+/)
+        .map(tag_text => tag_text.trim())
+        .find(Boolean) || t('preview_sample_label_default_tag')
+    return t('preview_sample_label').replace('{tag}', FIRST_TAG)
+  }
+  if (STORE.trigger_ai_stopped.value) return t('preview_sample_stop')
+  return t('preview_sample_body')
 })
 
 /** Lưu cấu hình và bật hiệu ứng nút xanh "Đã lưu" trong 2.2 giây khi thành công */
@@ -1628,6 +1647,18 @@ onBeforeUnmount(() => {
                       @click="
                         STORE.updateTargetPurpose(
                           target_entry.client_id,
+                          t('quick_rule_ai_issue'),
+                        )
+                      "
+                    >
+                      + {{ t('quick_rule_ai_issue') }}
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 transition hover:border-blue-300 hover:text-blue-700"
+                      @click="
+                        STORE.updateTargetPurpose(
+                          target_entry.client_id,
                           t('quick_rule_broadcast'),
                         )
                       "
@@ -1642,7 +1673,174 @@ onBeforeUnmount(() => {
         </template>
       </section>
 
-      <!-- BƯỚC 3: TỰ ĐỘNG ĐÍNH KÈM THÔNG TIN KHÁCH (SWITCH TOGGLE + LIVE PREVIEW) -->
+      <!-- BƯỚC 3: TÌNH HUỐNG GỬI THÔNG BÁO (CHỐT ĐƠN / GẮN THẺ HỖ TRỢ / DỪNG AI) -->
+      <section
+        class="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+      >
+        <div class="flex items-start gap-3">
+          <span
+            class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition"
+            :class="
+              STORE.HAS_ANY_TRIGGER.value
+                ? 'bg-emerald-500 text-white'
+                : 'bg-rose-500 text-white'
+            "
+          >
+            <Check v-if="STORE.HAS_ANY_TRIGGER.value" class="h-3.5 w-3.5" />
+            <span v-else>3</span>
+          </span>
+          <div>
+            <h2 class="text-sm font-semibold tracking-tight text-slate-900">
+              {{ t('step3_triggers_title').replace(/^3\.\s*/, '') }}
+            </h2>
+            <p class="mt-0.5 text-xs leading-relaxed text-slate-500">
+              {{ t('step3_triggers_desc') }}
+            </p>
+          </div>
+        </div>
+
+        <div
+          class="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200/70 bg-slate-50/40 px-3.5"
+        >
+          <!-- Tình huống 1: Chốt / cập nhật / hủy đơn & đặt lịch (mặc định BẬT) -->
+          <div class="flex items-center justify-between gap-3 py-3">
+            <div class="flex min-w-0 items-start gap-2.5">
+              <span
+                class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600"
+              >
+                <ShoppingBag class="h-3.5 w-3.5" />
+              </span>
+              <div class="min-w-0">
+                <p class="text-xs font-semibold text-slate-800">
+                  {{ t('trigger_order_label') }}
+                </p>
+                <p class="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                  {{ t('trigger_order_desc') }}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="STORE.trigger_order_booking.value"
+              class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+              :class="STORE.trigger_order_booking.value ? 'bg-emerald-500' : 'bg-slate-200'"
+              @click="STORE.trigger_order_booking.value = !STORE.trigger_order_booking.value"
+            >
+              <span
+                class="inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200"
+                :class="STORE.trigger_order_booking.value ? 'translate-x-4' : 'translate-x-0.5'"
+              />
+            </button>
+          </div>
+
+          <!-- Tình huống 2: AI gắn thẻ cần nhân viên hỗ trợ -->
+          <div class="space-y-2.5 py-3">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex min-w-0 items-start gap-2.5">
+                <span
+                  class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600"
+                >
+                  <Tag class="h-3.5 w-3.5" />
+                </span>
+                <div class="min-w-0">
+                  <p class="text-xs font-semibold text-slate-800">
+                    {{ t('trigger_label_label') }}
+                  </p>
+                  <p class="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                    {{ t('trigger_label_desc') }}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="STORE.trigger_support_label.value"
+                class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                :class="STORE.trigger_support_label.value ? 'bg-emerald-500' : 'bg-slate-200'"
+                @click="STORE.trigger_support_label.value = !STORE.trigger_support_label.value"
+              >
+                <span
+                  class="inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200"
+                  :class="STORE.trigger_support_label.value ? 'translate-x-4' : 'translate-x-0.5'"
+                />
+              </button>
+            </div>
+
+            <Transition name="fade-slide">
+              <div
+                v-if="STORE.trigger_support_label.value"
+                class="space-y-1 pl-9"
+              >
+                <label class="block text-[11px] font-medium text-slate-600">
+                  {{ t('trigger_label_names_label') }}
+                </label>
+                <input
+                  v-model="STORE.support_label_names.value"
+                  type="text"
+                  :placeholder="t('trigger_label_names_placeholder')"
+                  class="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/15"
+                />
+                <p class="text-[11px] text-slate-400">
+                  {{ t('trigger_label_names_hint') }}
+                </p>
+              </div>
+            </Transition>
+          </div>
+
+          <!-- Tình huống 3: AI dừng trả lời & chuyển nhân viên -->
+          <div class="flex items-center justify-between gap-3 py-3">
+            <div class="flex min-w-0 items-start gap-2.5">
+              <span
+                class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600"
+              >
+                <PauseCircle class="h-3.5 w-3.5" />
+              </span>
+              <div class="min-w-0">
+                <p class="text-xs font-semibold text-slate-800">
+                  {{ t('trigger_stop_label') }}
+                </p>
+                <p class="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                  {{ t('trigger_stop_desc') }}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="STORE.trigger_ai_stopped.value"
+              class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+              :class="STORE.trigger_ai_stopped.value ? 'bg-emerald-500' : 'bg-slate-200'"
+              @click="STORE.trigger_ai_stopped.value = !STORE.trigger_ai_stopped.value"
+            >
+              <span
+                class="inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform duration-200"
+                :class="STORE.trigger_ai_stopped.value ? 'translate-x-4' : 'translate-x-0.5'"
+              />
+            </button>
+          </div>
+        </div>
+
+        <!-- Cảnh báo khi tắt toàn bộ tình huống -->
+        <div
+          v-if="!STORE.HAS_ANY_TRIGGER.value"
+          class="mt-3 flex items-start gap-2 rounded-xl border border-rose-200/80 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+        >
+          <ShieldAlert class="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+          <span>{{ t('trigger_none_warning') }}</span>
+        </div>
+
+        <!-- Ghi chú nhẹ khi bật tình huống báo hỗ trợ / dừng AI -->
+        <div
+          v-else-if="STORE.HAS_AI_ISSUE_TRIGGERS.value"
+          class="mt-3 flex items-start gap-2 rounded-xl border border-sky-200/80 bg-sky-50/70 px-3 py-2 text-[11px] leading-relaxed text-sky-900"
+        >
+          <Info class="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600" />
+          <span>{{ t('trigger_ai_issue_note') }}</span>
+        </div>
+      </section>
+
+      <!-- BƯỚC 4: TỰ ĐỘNG ĐÍNH KÈM THÔNG TIN KHÁCH (SWITCH TOGGLE + LIVE PREVIEW) -->
       <section
         class="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
       >
@@ -1650,11 +1848,11 @@ onBeforeUnmount(() => {
           <span
             class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600"
           >
-            3
+            4
           </span>
           <div>
             <h2 class="text-sm font-semibold tracking-tight text-slate-900">
-              {{ t('appendix_title').replace(/^3\.\s*/, '') }}
+              {{ t('appendix_title').replace(/^4\.\s*/, '') }}
             </h2>
             <p class="mt-0.5 text-xs leading-relaxed text-slate-500">
               {{ t('appendix_desc') }}
@@ -1801,7 +1999,7 @@ onBeforeUnmount(() => {
               <div
                 class="rounded-2xl rounded-tl-sm border border-sky-100 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-slate-800 shadow-sm"
               >
-                <p>{{ t('preview_sample_body') }}</p>
+                <p>{{ PREVIEW_SAMPLE_TEXT }}</p>
                 <p v-if="STORE.append_client_id.value" class="mt-1 text-slate-600">
                   • User Id: <span class="font-mono text-[11px]">8780300047720658810</span>
                 </p>
@@ -1839,7 +2037,8 @@ onBeforeUnmount(() => {
             :disabled="
               STORE.is_saving.value ||
               !STORE.selected_page_id.value ||
-              !STORE.selected_targets.value.length
+              !STORE.selected_targets.value.length ||
+              !STORE.HAS_ANY_TRIGGER.value
             "
             class="inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-xs font-semibold text-white shadow-sm transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             :class="
