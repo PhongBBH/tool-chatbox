@@ -60,7 +60,11 @@ const CLIENT_ID_LINE_PREFIX = '• User Id: '
 const CLIENT_ID_PLACEHOLDER = '{{ctx.client_id}}'
 const CHAT_LINK_LINE_PREFIX = '• Link chat: '
 const DEFAULT_CHAT_LINK_TEMPLATE =
-  'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}'
+  'https://retion.ai/chat/?page_id={{ctx.page_id}}&user_id={{ctx.client_id}}'
+/** Các mẫu link hội thoại cũ sai đường dẫn cần tự động nâng cấp lên mẫu chuẩn khi mở lại cấu hình */
+const LEGACY_CHAT_LINK_TEMPLATES = [
+  'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}',
+]
 const LEGACY_MESSAGE_DESCRIPTIONS = [
   'Nội dung tin nhắn hoàn chỉnh gửi vào nhóm/hội thoại nội bộ, tóm tắt gọn gàng đầy đủ thông tin khách đã chốt. Không bịa thêm thông tin.',
   'Nội dung tin nhắn tóm tắt thông tin gửi vào nhóm/hội thoại nội bộ.',
@@ -1315,8 +1319,13 @@ export function useSendOrgMessage() {
       new RegExp(`^${CHAT_LINK_LINE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(.+)$`, 'm'),
     )
     if (LINK_LINE_MATCH?.[1]) {
+      const SAVED_LINK_TEMPLATE = LINK_LINE_MATCH[1].trim()
       append_chat_link.value = true
-      chat_link_template.value = LINK_LINE_MATCH[1].trim()
+      chat_link_template.value = LEGACY_CHAT_LINK_TEMPLATES.includes(
+        SAVED_LINK_TEMPLATE,
+      )
+        ? DEFAULT_CHAT_LINK_TEMPLATE
+        : SAVED_LINK_TEMPLATE
     } else {
       append_chat_link.value = false
       chat_link_template.value = DEFAULT_CHAT_LINK_TEMPLATE

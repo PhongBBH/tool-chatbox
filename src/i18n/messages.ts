@@ -138,7 +138,7 @@ const VI_MESSAGES = {
   appendix_client_id_label: 'Đính kèm User ID khách hàng ({{ctx.client_id}})',
   appendix_chat_link_label: 'Đính kèm Link hội thoại',
   appendix_chat_link_placeholder:
-    'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}',
+    'https://retion.ai/chat/?page_id={{ctx.page_id}}&user_id={{ctx.client_id}}',
   appendix_chat_link_hint:
     'Hỗ trợ biến tự động: {{ctx.page_id}}, {{ctx.client_id}}, {{ctx.org_id}}. Bạn có thể sửa lại mẫu link cho khớp giao diện chat của tổ chức.',
   appendix_client_id_desc: 'Tự gắn mã định danh khách ở cuối tin nhắn',
@@ -327,7 +327,7 @@ const EN_MESSAGES: typeof VI_MESSAGES = {
   appendix_client_id_label: 'Append customer User ID ({{ctx.client_id}})',
   appendix_chat_link_label: 'Append conversation link',
   appendix_chat_link_placeholder:
-    'https://retion.ai/chat/dashboard/chat?p={{ctx.page_id}}&u={{ctx.client_id}}',
+    'https://retion.ai/chat/?page_id={{ctx.page_id}}&user_id={{ctx.client_id}}',
   appendix_chat_link_hint:
     'Supported placeholders: {{ctx.page_id}}, {{ctx.client_id}}, {{ctx.org_id}}. Adjust the URL template if needed.',
   appendix_client_id_desc: 'Automatically appends customer ID at the end of the message',
